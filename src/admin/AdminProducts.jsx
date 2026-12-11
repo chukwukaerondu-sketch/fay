@@ -1,4 +1,3 @@
-
 import { useMemo, useState, useEffect, useCallback } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
@@ -259,6 +258,9 @@ export default function AdminProducts() {
   const [stockFilter, setStockFilter] = useState('All')
   const [statusFilter, setStatusFilter] = useState('All')
 
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(15)
+
   const [modalOpen, setModalOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState(null)
   const [previewProduct, setPreviewProduct] = useState(null)
@@ -286,12 +288,35 @@ export default function AdminProducts() {
     setProductsError('')
 
     try {
-      const result = await productApiRequest(
-        '/products?include_drafts=1',
-        admin.token
-      )
+      const collected = []
+      const seenIds = new Set()
+      let page = 1
+      const maxPages = 10
 
-      setProducts(extractProducts(result).map(normalizeProduct))
+      while (page <= maxPages) {
+        const result = await productApiRequest(
+          `/products?include_drafts=1&page=${page}`,
+          admin.token
+        )
+
+        const batch = extractProducts(result).map(normalizeProduct)
+        if (batch.length === 0) break
+
+        let addedInBatch = 0
+        for (const item of batch) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id)
+            collected.push(item)
+            addedInBatch++
+          }
+        }
+
+        // Stop if backend returned fewer than 100 items or no new IDs
+        if (batch.length < 100 || addedInBatch === 0) break
+        page++
+      }
+
+      setProducts(collected)
     } catch (error) {
       setProductsError(error.message)
       toast.error(error.message)
@@ -335,6 +360,10 @@ export default function AdminProducts() {
       setLoadingCategories(false)
     }
   }, [admin?.token, refreshCatalogue])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [search, categoryFilter, familyFilter, stockFilter, statusFilter, pageSize])
 
   useEffect(() => {
     if (!modalOpen && !previewProduct && !menuId) return
@@ -415,6 +444,15 @@ export default function AdminProducts() {
     stockFilter,
     statusFilter,
   ])
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize))
+  const safePage = Math.min(currentPage, totalPages)
+  const startIndex = (safePage - 1) * pageSize
+
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice(startIndex, startIndex + pageSize),
+    [filteredProducts, startIndex, pageSize]
+  )
 
   const formatProductPrice = (price) => {
     if (typeof formatPrice === 'function') return formatPrice(price)
@@ -927,7 +965,7 @@ export default function AdminProducts() {
               Product Catalogue
             </h3>
             <p className="mt-0.5 text-[11px] tabular-nums text-[#6E665B]">
-              {filteredProducts.length} product(s) shown
+              {filteredProducts.length} product(s) matched
             </p>
           </div>
 
@@ -1047,7 +1085,7 @@ export default function AdminProducts() {
         {/* Mobile Cards */}
         {!loadingProducts && !productsError && (
           <div className="divide-y divide-[#EAE4DA] md:hidden">
-            {filteredProducts.map((product) => {
+            {paginatedProducts.map((product) => {
               const isMenuOpen = menuId === product.id
               const productCategories = getCategoryNames(product)
 
@@ -1138,7 +1176,7 @@ export default function AdminProducts() {
               )
             })}
 
-            {filteredProducts.length === 0 && (
+            {paginatedProducts.length === 0 && (
               <div className="px-4 py-14 text-center">
                 <Package className="mx-auto text-[#C8B99F]" size={28} />
                 <p className="mt-3 font-serif text-lg text-[#171512]">No products found</p>
@@ -1168,7 +1206,7 @@ export default function AdminProducts() {
               </thead>
 
               <tbody className="divide-y divide-[#F2EDE4]">
-                {filteredProducts.map((product) => (
+                {paginatedProducts.map((product) => (
                   <tr key={product.id} className="transition-colors hover:bg-[#FAF8F3]">
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-3.5">
@@ -1267,7 +1305,7 @@ export default function AdminProducts() {
                   </tr>
                 ))}
 
-                {filteredProducts.length === 0 && (
+                {paginatedProducts.length === 0 && (
                   <tr>
                     <td colSpan="8" className="px-5 py-16 text-center">
                       <Package className="mx-auto text-[#C8B99F]" size={28} />
@@ -1283,10 +1321,58 @@ export default function AdminProducts() {
           </div>
         )}
 
-        <div className="border-t border-[#EAE4DA] bg-[#FBF9F5] px-4 py-3.5 sm:px-5">
-          <p className="text-[10.5px] tabular-nums text-[#8E8375]">
-            Showing {filteredProducts.length} of {products.length} products
-          </p>
+        {/* Pagination Footer */}
+        <div className="flex flex-col gap-3 border-t border-[#EAE4DA] bg-[#FBF9F5] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex flex-wrap items-center gap-3 text-[10.5px] tabular-nums text-[#8E8375]">
+            <span>
+              Showing{' '}
+              {filteredProducts.length === 0
+                ? 0
+                : `${startIndex + 1}–${Math.min(startIndex + pageSize, filteredProducts.length)}`}{' '}
+              of {filteredProducts.length} filtered ({products.length} loaded)
+            </span>
+
+            <label className="inline-flex items-center gap-1.5">
+              <span>Per page:</span>
+              <select
+                value={pageSize}
+                onChange={(event) => setPageSize(Number(event.target.value))}
+                aria-label="Items per page"
+                className="h-8 rounded-sm border border-[#E2DACB] bg-[#FCFBF8] px-2 text-[11px] text-[#4B4339] outline-none focus:border-[#B18B50]"
+              >
+                <option value={10}>10</option>
+                <option value={15}>15</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+          </div>
+
+          {filteredProducts.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                disabled={safePage <= 1}
+                className="h-8 rounded-sm border border-[#E2DACB] bg-[#FCFBF8] px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4B4339] hover:border-[#B18B50] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Prev
+              </button>
+
+              <span className="px-2.5 text-[11px] font-medium tabular-nums text-[#171512]">
+                Page {safePage} of {totalPages}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                disabled={safePage >= totalPages}
+                className="h-8 rounded-sm border border-[#E2DACB] bg-[#FCFBF8] px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4B4339] hover:border-[#B18B50] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
