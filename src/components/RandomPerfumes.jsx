@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Shuffle, Sparkles, ArrowRight } from 'lucide-react'
 
-import ProductCard from './ProductCard'
+import ProductCard from './Productcard'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const SAMPLE_COUNT = 10
