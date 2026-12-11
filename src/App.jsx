@@ -14,6 +14,7 @@ import { LayoutDashboard } from 'lucide-react'
 // Public Components
 import Header from './components/Header'
 import Footer from './components/Footer'
+import PerfumeConcierge from './components/PerfumeConcierge'
 
 // Public Pages
 import Home from './pages/Home'
@@ -98,6 +99,8 @@ function Layout({ children }) {
       <main className="min-w-0 flex-1">{children}</main>
 
       <Footer />
+
+      <PerfumeConcierge />
     </div>
   )
 }
@@ -225,6 +228,18 @@ function App() {
 
             <Route
               path="/product/:id"
+              element={
+                <Layout>
+                  <Helmet>
+                    <title>Fragrance Details | Fay'sParfique</title>
+                  </Helmet>
+                  <ProductDetails />
+                </Layout>
+              }
+            />
+
+            <Route
+              path="/product/:id/:slug"
               element={
                 <Layout>
                   <Helmet>
