@@ -44,6 +44,25 @@ const concentrations = [
   'Eau de Toilette',
 ]
 
+function ProductSkeletonCard() {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex flex-col overflow-hidden border border-[#E8E1D6] bg-[#FCFBF8] p-2.5 sm:p-3.5"
+    >
+      <div className="aspect-[4/5] w-full animate-pulse bg-[#EFEAE0]" />
+      <div className="mt-3 space-y-2">
+        <div className="h-2.5 w-1/3 animate-pulse rounded-xs bg-[#EFEAE0]" />
+        <div className="h-4 w-4/5 animate-pulse rounded-xs bg-[#E8E1D4]" />
+        <div className="flex items-center justify-between pt-1">
+          <div className="h-3.5 w-1/3 animate-pulse rounded-xs bg-[#EFEAE0]" />
+          <div className="h-7 w-16 animate-pulse rounded-xs bg-[#E8E1D4]" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function Shop({
   onAddToCart,
   onToggleWishlist,
@@ -506,7 +525,7 @@ export default function Shop({
           >
             <span>All Fragrances</span>
             <span className="text-[11px] tabular-nums opacity-75">
-              {catalogProducts.length}
+              {loadingCatalog ? '…' : catalogProducts.length}
             </span>
           </button>
 
@@ -534,7 +553,7 @@ export default function Shop({
               >
                 <span>{cat.name}</span>
                 <span className="text-[11px] tabular-nums opacity-75">
-                  {count}
+                  {loadingCatalog ? '…' : count}
                 </span>
               </button>
             )
@@ -929,10 +948,11 @@ export default function Shop({
           <div className="min-w-0 flex-1">
             {/* Results Count Summary */}
             <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[12px] text-[#6E665B]">
+              <p className="text-[12px] text-[#6E665B]" aria-live="polite">
                 {loadingCatalog ? (
-                  <span className="font-medium text-[#171512]">
-                    Loading fragrances...
+                  <span className="inline-flex items-center gap-2 font-medium text-[#171512]">
+                    <span className="h-2 w-2 animate-ping rounded-full bg-[#B18B50]" />
+                    <span>Curating fragrances...</span>
                   </span>
                 ) : filteredProducts.length === 0 ? (
                   <span className="font-medium text-[#171512]">
@@ -1083,8 +1103,19 @@ export default function Shop({
               )}
             </AnimatePresence>
 
-            {/* Empty State */}
-            {filteredProducts.length === 0 ? (
+            {/* Loading State / Empty State / Product Grid */}
+            {loadingCatalog ? (
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label="Loading fragrances"
+                className="grid grid-cols-2 gap-x-3 gap-y-7 sm:gap-x-6 sm:gap-y-11 md:grid-cols-3"
+              >
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <ProductSkeletonCard key={idx} />
+                ))}
+              </div>
+            ) : filteredProducts.length === 0 ? (
               <motion.div
                 initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}

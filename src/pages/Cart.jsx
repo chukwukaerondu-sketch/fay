@@ -22,7 +22,7 @@ import useCartStore from '../store/cartstore'
 import { formatPrice } from '../data/mockData'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
-const WHATSAPP_NUMBER = '' // Use digits only, e.g. 2348012345678
+const WHATSAPP_NUMBER = '2347012387409'
 
 const Cart = () => {
   const items = useCartStore((state) => state.items)
@@ -45,25 +45,38 @@ const Cart = () => {
   const nameInputRef = useRef(null)
   const phoneInputRef = useRef(null)
   const addressInputRef = useRef(null)
+  const didAutoFocusRef = useRef(false)
 
   const subtotal = getCartTotal()
   const itemCount = getCartCount()
 
-  // Focus first field when modal opens and allow Escape to close
+  // Focus once when modal opens so typing on mobile isn't interrupted
+  useEffect(() => {
+    if (!modalOpen) {
+      didAutoFocusRef.current = false
+      return
+    }
+
+    if (!didAutoFocusRef.current) {
+      didAutoFocusRef.current = true
+      const focusTimer = setTimeout(() => {
+        if (!customerName.trim()) {
+          nameInputRef.current?.focus()
+        } else if (!customerPhone.trim()) {
+          phoneInputRef.current?.focus()
+        } else if (!deliveryAddress.trim()) {
+          addressInputRef.current?.focus()
+        } else {
+          nameInputRef.current?.focus()
+        }
+      }, 80)
+
+      return () => clearTimeout(focusTimer)
+    }
+  }, [modalOpen, customerName, customerPhone, deliveryAddress])
+
   useEffect(() => {
     if (!modalOpen) return
-
-    const focusTimer = setTimeout(() => {
-      if (!customerName.trim()) {
-        nameInputRef.current?.focus()
-      } else if (!customerPhone.trim()) {
-        phoneInputRef.current?.focus()
-      } else if (!deliveryAddress.trim()) {
-        addressInputRef.current?.focus()
-      } else {
-        nameInputRef.current?.focus()
-      }
-    }, 60)
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape' && !checkoutLoading) {
@@ -72,11 +85,8 @@ const Cart = () => {
     }
 
     window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      clearTimeout(focusTimer)
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [modalOpen, checkoutLoading, customerName, customerPhone, deliveryAddress])
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [modalOpen, checkoutLoading])
 
   // Supports carts containing multiple sizes of the same perfume.
   const getItemIdentifier = (item) => ({
@@ -642,196 +652,185 @@ const Cart = () => {
         )}
 
         {/* Pop-Up Modal to Collect Name, Phone & Address Before WhatsApp Redirect */}
-        <AnimatePresence>
-          {modalOpen && (
+        {modalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="whatsapp-checkout-modal-title"
+          >
+            {/* Backdrop */}
             <div
-              className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="whatsapp-checkout-modal-title"
-            >
-              {/* Backdrop */}
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                onClick={() => !checkoutLoading && setModalOpen(false)}
-                className="fixed inset-0 bg-[#11100E]/60 backdrop-blur-[2px]"
-              />
+              onClick={() => !checkoutLoading && setModalOpen(false)}
+              className="fixed inset-0 bg-[#11100E]/60"
+            />
 
-              {/* Modal Card */}
-              <motion.div
-                initial={{ opacity: 0, y: 28, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 24, scale: 0.98 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto border border-[#E2DACB] bg-[#FCFBF8] p-5 text-[#171512] shadow-[0_24px_70px_rgba(17,16,14,0.28)] sm:p-7"
-              >
-                {/* Modal Header */}
-                <div className="flex items-start justify-between gap-4 border-b border-[#EAE3D7] pb-4">
-                  <div>
-                    <div className="mb-1 flex items-center gap-2">
-                      <span className="h-px w-5 bg-[#B18B50]" />
-                      <span className="text-[9px] font-semibold uppercase tracking-[0.26em] text-[#A18454]">
-                        Before Redirecting
-                      </span>
-                    </div>
-
-                    <h2
-                      id="whatsapp-checkout-modal-title"
-                      className="font-serif text-2xl font-normal text-[#171512]"
-                    >
-                      Delivery Details
-                    </h2>
+            {/* Modal Card */}
+            <div className="relative z-10 max-h-[88vh] w-full max-w-md overflow-y-auto overscroll-contain border border-[#E2DACB] bg-[#FCFBF8] p-5 text-[#171512] shadow-[0_24px_70px_rgba(17,16,14,0.28)] sm:p-7">
+              {/* Modal Header */}
+              <div className="flex items-start justify-between gap-4 border-b border-[#EAE3D7] pb-4">
+                <div>
+                  <div className="mb-1 flex items-center gap-2">
+                    <span className="h-px w-5 bg-[#B18B50]" />
+                    <span className="text-[9px] font-semibold uppercase tracking-[0.26em] text-[#A18454]">
+                      Before Redirecting
+                    </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(false)}
-                    disabled={checkoutLoading}
-                    aria-label="Close delivery details modal"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E6DED2] bg-[#F8F6F1] text-[#514A40] transition-colors hover:border-[#171512] hover:text-[#171512] disabled:opacity-40"
+                  <h2
+                    id="whatsapp-checkout-modal-title"
+                    className="font-serif text-2xl font-normal text-[#171512]"
                   >
-                    <X size={16} />
-                  </button>
+                    Delivery Details
+                  </h2>
                 </div>
 
-                {/* Compact Bag Strip */}
-                <div className="mt-4 flex items-center justify-between border border-[#EAE3D7] bg-[#F8F6F1] px-3.5 py-2.5 text-xs">
-                  <span className="text-[#6F665B]">
-                    {itemCount} {itemCount === 1 ? 'fragrance' : 'fragrances'} in bag
-                  </span>
-                  <span className="font-semibold text-[#171512] tabular-nums">
-                    {formatPrice(subtotal)}
-                  </span>
-                </div>
-
-                {/* Form */}
-                <form
-                  onSubmit={handleConfirmWhatsAppOrder}
-                  noValidate
-                  className="mt-4 space-y-3.5"
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  disabled={checkoutLoading}
+                  aria-label="Close delivery details modal"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E6DED2] bg-[#F8F6F1] text-[#514A40] transition-colors hover:border-[#171512] hover:text-[#171512] disabled:opacity-40"
                 >
-                  {formError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 border border-[#E2B8B0] bg-[#FDF4F2] px-3 py-2.5 text-[11.5px] leading-snug text-[#9C4A3B]"
-                    >
-                      <AlertCircle
-                        size={15}
-                        className="mt-0.5 shrink-0 text-[#9C4A3B]"
-                      />
-                      <span>{formError}</span>
-                    </div>
-                  )}
+                  <X size={16} />
+                </button>
+              </div>
 
-                  {/* Name */}
-                  <div>
-                    <label
-                      htmlFor="modal-customer-name"
-                      className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
-                    >
-                      Full Name <span className="text-[#9C4A3B]">*</span>
-                    </label>
-                    <input
-                      ref={nameInputRef}
-                      id="modal-customer-name"
-                      type="text"
-                      autoComplete="name"
-                      value={customerName}
-                      onBlur={() => markTouched('name')}
-                      onChange={(e) => {
-                        setCustomerName(e.target.value)
-                        if (formError) setFormError('')
-                      }}
-                      placeholder="e.g. Amaka Okafor"
-                      className={`mt-1.5 h-11 w-full border bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[13px] ${
-                        isNameInvalid
-                          ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
-                          : 'border-[#DDD4C6] focus:border-[#B18B50]'
-                      }`}
+              {/* Compact Bag Strip */}
+              <div className="mt-4 flex items-center justify-between border border-[#EAE3D7] bg-[#F8F6F1] px-3.5 py-2.5 text-xs">
+                <span className="text-[#6F665B]">
+                  {itemCount} {itemCount === 1 ? 'fragrance' : 'fragrances'} in bag
+                </span>
+                <span className="font-semibold text-[#171512] tabular-nums">
+                  {formatPrice(subtotal)}
+                </span>
+              </div>
+
+              {/* Form */}
+              <form
+                onSubmit={handleConfirmWhatsAppOrder}
+                noValidate
+                className="mt-4 space-y-3.5"
+              >
+                {formError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 border border-[#E2B8B0] bg-[#FDF4F2] px-3 py-2.5 text-[11.5px] leading-snug text-[#9C4A3B]"
+                  >
+                    <AlertCircle
+                      size={15}
+                      className="mt-0.5 shrink-0 text-[#9C4A3B]"
                     />
+                    <span>{formError}</span>
                   </div>
+                )}
 
-                  {/* Phone Number */}
-                  <div>
-                    <label
-                      htmlFor="modal-customer-phone"
-                      className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
-                    >
-                      Phone Number <span className="text-[#9C4A3B]">*</span>
-                    </label>
-                    <input
-                      ref={phoneInputRef}
-                      id="modal-customer-phone"
-                      type="tel"
-                      autoComplete="tel"
-                      value={customerPhone}
-                      onBlur={() => markTouched('phone')}
-                      onChange={(e) => {
-                        setCustomerPhone(e.target.value)
-                        if (formError) setFormError('')
-                      }}
-                      placeholder="e.g. 0801 234 5678"
-                      className={`mt-1.5 h-11 w-full border bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[13px] ${
-                        isPhoneInvalid
-                          ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
-                          : 'border-[#DDD4C6] focus:border-[#B18B50]'
-                      }`}
-                    />
-                  </div>
+                {/* Name */}
+                <div>
+                  <label
+                    htmlFor="modal-customer-name"
+                    className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
+                  >
+                    Full Name <span className="text-[#9C4A3B]">*</span>
+                  </label>
+                  <input
+                    ref={nameInputRef}
+                    id="modal-customer-name"
+                    type="text"
+                    autoComplete="name"
+                    value={customerName}
+                    onBlur={() => markTouched('name')}
+                    onChange={(e) => {
+                      setCustomerName(e.target.value)
+                      if (formError) setFormError('')
+                    }}
+                    placeholder="e.g. Amaka Okafor"
+                    className={`mt-1.5 h-11 w-full border bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[13px] ${
+                      isNameInvalid
+                        ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
+                        : 'border-[#DDD4C6] focus:border-[#B18B50]'
+                    }`}
+                  />
+                </div>
 
-                  {/* Delivery Address */}
-                  <div>
-                    <label
-                      htmlFor="modal-delivery-address"
-                      className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
-                    >
-                      Delivery Address <span className="text-[#9C4A3B]">*</span>
-                    </label>
-                    <textarea
-                      ref={addressInputRef}
-                      id="modal-delivery-address"
-                      rows={2}
-                      autoComplete="street-address"
-                      value={deliveryAddress}
-                      onBlur={() => markTouched('address')}
-                      onChange={(e) => {
-                        setDeliveryAddress(e.target.value)
-                        if (formError) setFormError('')
-                      }}
-                      placeholder="Street, landmark, city or state..."
-                      className={`mt-1.5 w-full resize-none border bg-[#F8F6F1] px-3.5 py-2.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[12.5px] ${
-                        isAddressInvalid
-                          ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
-                          : 'border-[#DDD4C6] focus:border-[#B18B50]'
-                      }`}
-                    />
-                  </div>
+                {/* Phone Number */}
+                <div>
+                  <label
+                    htmlFor="modal-customer-phone"
+                    className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
+                  >
+                    Phone Number <span className="text-[#9C4A3B]">*</span>
+                  </label>
+                  <input
+                    ref={phoneInputRef}
+                    id="modal-customer-phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    value={customerPhone}
+                    onBlur={() => markTouched('phone')}
+                    onChange={(e) => {
+                      setCustomerPhone(e.target.value)
+                      if (formError) setFormError('')
+                    }}
+                    placeholder="e.g. 0701 238 7409"
+                    className={`mt-1.5 h-11 w-full border bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[13px] ${
+                      isPhoneInvalid
+                        ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
+                        : 'border-[#DDD4C6] focus:border-[#B18B50]'
+                    }`}
+                  />
+                </div>
 
-                  {/* Submit to WhatsApp */}
-                  <div className="pt-2">
-                    <button
-                      type="submit"
-                      disabled={checkoutLoading}
-                      className="flex min-h-[50px] w-full items-center justify-center gap-2.5 bg-[#171512] px-5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2] shadow-[0_10px_24px_rgba(23,21,18,0.14)] transition-all duration-200 hover:bg-[#B18B50] hover:text-[#171512] disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <MessageCircle size={16} strokeWidth={1.75} />
-                      {checkoutLoading
-                        ? 'Creating Order...'
-                        : 'Continue to WhatsApp'}
-                    </button>
+                {/* Delivery Address */}
+                <div>
+                  <label
+                    htmlFor="modal-delivery-address"
+                    className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
+                  >
+                    Delivery Address <span className="text-[#9C4A3B]">*</span>
+                  </label>
+                  <textarea
+                    ref={addressInputRef}
+                    id="modal-delivery-address"
+                    rows={2}
+                    autoComplete="street-address"
+                    value={deliveryAddress}
+                    onBlur={() => markTouched('address')}
+                    onChange={(e) => {
+                      setDeliveryAddress(e.target.value)
+                      if (formError) setFormError('')
+                    }}
+                    placeholder="Street, landmark, city or state..."
+                    className={`mt-1.5 w-full resize-none border bg-[#F8F6F1] px-3.5 py-2.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[12.5px] ${
+                      isAddressInvalid
+                        ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
+                        : 'border-[#DDD4C6] focus:border-[#B18B50]'
+                    }`}
+                  />
+                </div>
 
-                    <p className="mt-2.5 text-center text-[10px] leading-relaxed text-[#7F766A]">
-                      Saves your order and opens WhatsApp with your details ready to send.
-                    </p>
-                  </div>
-                </form>
-              </motion.div>
+                {/* Submit to WhatsApp */}
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={checkoutLoading}
+                    className="flex min-h-[50px] w-full items-center justify-center gap-2.5 bg-[#171512] px-5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2] shadow-[0_10px_24px_rgba(23,21,18,0.14)] transition-all duration-200 hover:bg-[#B18B50] hover:text-[#171512] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <MessageCircle size={16} strokeWidth={1.75} />
+                    {checkoutLoading
+                      ? 'Creating Order...'
+                      : 'Continue to WhatsApp'}
+                  </button>
+
+                  <p className="mt-2.5 text-center text-[10px] leading-relaxed text-[#7F766A]">
+                    Saves your order and opens WhatsApp with your details ready to send.
+                  </p>
+                </div>
+              </form>
             </div>
-          )}
-        </AnimatePresence>
+          </div>
+        )}
       </main>
     </>
   )

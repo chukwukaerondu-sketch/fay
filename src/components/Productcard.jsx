@@ -1,7 +1,6 @@
-
 import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import {
   Heart,
   ShoppingBag,
@@ -16,18 +15,22 @@ import useCartStore from '../store/cartstore'
 import useWishlistStore from '../store/wishliststore'
 
 export default function ProductCard({ product }) {
+  const prefersReducedMotion = useReducedMotion()
   const [added, setAdded] = useState(false)
+  const [isCtaHovered, setIsCtaHovered] = useState(false)
+  const [imgError, setImgError] = useState(false)
   const timerRef = useRef(null)
 
   const addToCart = useCartStore((state) => state.addToCart)
-
-  const toggleWishlist = useWishlistStore(
-    (state) => state.toggleWishlist
-  )
+  const toggleWishlist = useWishlistStore((state) => state.toggleWishlist)
 
   const isWishlisted = useWishlistStore((state) =>
     product ? state.items.some((item) => item.id === product.id) : false
   )
+
+  useEffect(() => {
+    setImgError(false)
+  }, [product?.id, product?.image])
 
   useEffect(() => {
     return () => {
@@ -41,6 +44,7 @@ export default function ProductCard({ product }) {
 
   const {
     id,
+    slug,
     name,
     brand,
     scentFamily,
@@ -59,18 +63,24 @@ export default function ProductCard({ product }) {
     reviewCount,
   } = product
 
+  const productUrl = slug ? `/product/${id}/${slug}` : `/product/${id}`
   const family = scentFamily || fragranceFamily
 
-  const audienceLabel = {
-    men: 'For Him',
-    women: 'For Her',
-    unisex: 'Unisex',
-  }[audience?.toLowerCase()] || audience
+  const audienceLabel =
+    {
+      men: 'For Him',
+      women: 'For Her',
+      unisex: 'Unisex',
+    }[audience?.toLowerCase()] || audience
 
-  const discountPercent =
-    oldPrice && oldPrice > price
-      ? Math.round(((oldPrice - price) / oldPrice) * 100)
-      : null
+  const hasDiscount =
+    oldPrice !== null &&
+    oldPrice !== undefined &&
+    Number(oldPrice) > Number(price)
+
+  const discountPercent = hasDiscount
+    ? Math.round(((Number(oldPrice) - Number(price)) / Number(oldPrice)) * 100)
+    : null
 
   const handleAdd = (e) => {
     e.preventDefault()
@@ -78,9 +88,15 @@ export default function ProductCard({ product }) {
 
     if (!inStock || added) return
 
-    addToCart(product, 1)
+    const cartProduct = {
+      ...product,
+      size: product.size || '',
+    }
+
+    addToCart(cartProduct, 1)
     setAdded(true)
-    toast.success(`${name} added to your bag`)
+
+    toast.success(`${name}${size ? ` (${size})` : ''} added to your bag`)
 
     if (timerRef.current) {
       clearTimeout(timerRef.current)
@@ -105,61 +121,95 @@ export default function ProductCard({ product }) {
     }
   }
 
+  const ctaBg = !inStock
+    ? '#E5E0D6'
+    : added
+      ? '#255237'
+      : isCtaHovered
+        ? '#C5A46D'
+        : '#171512'
+
+  const ctaText = !inStock
+    ? '#7D7468'
+    : added
+      ? '#FCFBF8'
+      : isCtaHovered
+        ? '#171512'
+        : '#E8D5B2'
+
   return (
     <motion.article
-      initial={{ opacity: 0, y: 18 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
+      viewport={{ once: true, amount: 0.1 }}
       transition={{
-        duration: 0.45,
+        duration: 0.4,
         ease: [0.22, 1, 0.36, 1],
       }}
-      className="group relative flex min-w-0 flex-col border border-[#E6DEC9] bg-[#FCFBF8] transition-all duration-300 hover:border-[#B18B50]/85 hover:shadow-[0_20px_44px_-20px_rgba(23,21,18,0.18)]"
+      className="group relative flex min-w-0 flex-col rounded-xs border border-[#E5DEC9] bg-[#FCFBF8] transition-all duration-300 hover:-translate-y-0.5 hover:border-[#B18B50] hover:shadow-[0_18px_40px_-20px_rgba(23,21,18,0.2)]"
     >
       {/* Product Image */}
       <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#EFECE4]">
         <Link
-          to={`/product/${id}`}
-          className="block h-full w-full"
+          to={productUrl}
+          className="block h-full w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#B18B50]"
         >
-          <img
-            src={image}
-            alt={`${name}${concentration ? ` - ${concentration}` : ''}`}
-            loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
-          />
+          {image && !imgError ? (
+            <img
+              src={image}
+              alt={`${name}${concentration ? ` - ${concentration}` : ''}${
+                size ? ` - ${size}` : ''
+              }`}
+              loading="lazy"
+              onError={() => setImgError(true)}
+              className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+            />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-b from-[#F2ECE1] to-[#E6DFD2] px-3 text-center">
+              <span className="font-serif text-2xl italic text-[#9A7A48]">
+                {name?.slice(0, 2) || 'FP'}
+              </span>
+              <span className="mt-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-[#7A7165]">
+                {brand || "Fay'sParfique"}
+              </span>
+            </div>
+          )}
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#110F0C]/65 via-[#110F0C]/15 to-transparent" />
+          {/* Subtle bottom gradient for family tag readability */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#110F0C]/65 via-[#110F0C]/15 to-transparent"
+          />
         </Link>
 
-        {/* Status Badges */}
-        <div className="pointer-events-none absolute left-3 top-3 flex flex-col items-start gap-1.5 sm:left-3.5 sm:top-3.5">
+        {/* Top-Left Status Badges */}
+        <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-col items-start gap-1.5 sm:left-3 sm:top-3">
           {!inStock && (
-            <span className="bg-[#171512]/90 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-white">
+            <span className="rounded-xs bg-[#171512]/90 px-2.5 py-1 text-[8.5px] font-semibold uppercase tracking-[0.18em] text-[#FCFBF8] backdrop-blur-xs">
               Sold Out
             </span>
           )}
 
           {inStock && isNew && (
-            <span className="bg-[#171512] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2]">
+            <span className="rounded-xs bg-[#171512] px-2.5 py-1 text-[8.5px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2]">
               New Arrival
             </span>
           )}
 
           {inStock && bestseller && (
-            <span className="bg-[#C5A46D] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#171512]">
+            <span className="rounded-xs bg-[#C5A46D] px-2.5 py-1 text-[8.5px] font-semibold uppercase tracking-[0.18em] text-[#171512]">
               Bestseller
             </span>
           )}
 
           {discountPercent && (
-            <span className="border border-[#E2DACB] bg-[#F8F6F1]/95 px-2 py-1 text-[9px] font-semibold tracking-widest text-[#8C6A32]">
+            <span className="rounded-xs border border-[#E2DACB] bg-[#F8F6F1]/95 px-2 py-0.5 text-[9px] font-semibold tabular-nums tracking-wider text-[#8C6A32]">
               -{discountPercent}%
             </span>
           )}
         </div>
 
-        {/* Wishlist */}
+        {/* Top-Right Wishlist Button */}
         <button
           type="button"
           onClick={handleWishlist}
@@ -169,23 +219,23 @@ export default function ProductCard({ product }) {
               : `Save ${name} to wishlist`
           }
           aria-pressed={isWishlisted}
-          className={`absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition-all duration-300 active:scale-90 sm:right-3.5 sm:top-3.5 sm:h-10 sm:w-10 ${
+          className={`absolute right-2.5 top-2.5 flex h-9 w-9 items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-all duration-200 active:scale-90 sm:right-3 sm:top-3 sm:h-10 sm:w-10 ${
             isWishlisted
-              ? 'border-[#171512] bg-[#171512] text-[#D7BC8D]'
-              : 'border-white/70 bg-[#F8F6F1]/90 text-[#171512] hover:border-[#171512] hover:bg-[#171512] hover:text-[#E8D5B2]'
+              ? 'border-[#171512] bg-[#171512] text-[#E8D5B2]'
+              : 'border-white/75 bg-[#F8F6F1]/90 text-[#171512] hover:border-[#171512] hover:bg-[#171512] hover:text-[#E8D5B2]'
           }`}
         >
           <Heart
-            size={16}
+            size={15}
             strokeWidth={1.75}
-            className={isWishlisted ? 'fill-[#D7BC8D]' : ''}
+            className={isWishlisted ? 'fill-[#E8D5B2]' : ''}
           />
         </button>
 
-        {/* Fragrance Family */}
+        {/* Bottom-Left Scent Family Tag */}
         {family && (
-          <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-3.5 sm:left-3.5">
-            <span className="inline-block border border-white/15 bg-[#12100D]/75 px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.18em] text-[#F2DFBE] backdrop-blur-md">
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3">
+            <span className="inline-block rounded-xs border border-white/15 bg-[#12100D]/75 px-2.5 py-1 text-[8.5px] font-medium uppercase tracking-[0.18em] text-[#F2DFBE] backdrop-blur-md">
               {family}
             </span>
           </div>
@@ -193,29 +243,24 @@ export default function ProductCard({ product }) {
       </div>
 
       {/* Product Information */}
-      <div className="flex flex-1 flex-col justify-between p-3.5 sm:p-5">
+      <div className="flex flex-1 flex-col justify-between p-3.5 sm:p-4.5">
         <div>
-          {/* Brand and Rating */}
-          <div className="flex items-center justify-between gap-2 text-[10px]">
+          {/* Brand & Rating */}
+          <div className="flex items-center justify-between gap-2 text-[9.5px]">
             <span className="truncate font-semibold uppercase tracking-[0.18em] text-[#8C6A32]">
               {brand || "Fay'sParfique"}
             </span>
 
-            {rating != null && (
+            {rating != null && Number(rating) > 0 && (
               <div
-                className="flex shrink-0 items-center gap-1 text-[#171512]"
-                aria-label={`Rated ${rating} out of 5`}
+                className="flex shrink-0 items-center gap-1 text-[#171512] tabular-nums"
+                aria-label={`Rated ${Number(rating).toFixed(1)} out of 5`}
               >
-                <Star
-                  size={11}
-                  className="fill-[#C5A46D] text-[#C5A46D]"
-                />
-
+                <Star size={11} className="fill-[#C5A46D] text-[#C5A46D]" />
                 <span className="text-[10px] font-semibold">
                   {Number(rating).toFixed(1)}
                 </span>
-
-                {reviewCount > 0 && (
+                {Number(reviewCount) > 0 && (
                   <span className="hidden text-[10px] text-[#7A7165] sm:inline">
                     ({reviewCount})
                   </span>
@@ -224,93 +269,113 @@ export default function ProductCard({ product }) {
             )}
           </div>
 
-          {/* Product Name */}
-          <Link to={`/product/${id}`} className="mt-2 block">
-            <h3 className="line-clamp-1 font-serif text-[19px] leading-tight tracking-[-0.015em] text-[#171512] transition-colors group-hover:text-[#9C7638] sm:text-[23px]">
+          {/* Title */}
+          <Link
+            to={productUrl}
+            className="mt-1.5 block focus:outline-none focus-visible:underline"
+          >
+            <h3 className="line-clamp-1 font-serif text-[18px] font-normal leading-snug tracking-[-0.015em] text-[#171512] transition-colors group-hover:text-[#9C7638] sm:text-[21px]">
               {name}
             </h3>
           </Link>
 
-          {/* Audience */}
-          {audienceLabel && (
-            <p className="mt-1.5 text-[9px] font-medium uppercase tracking-[0.16em] text-[#A18454]">
-              {audienceLabel}
-            </p>
-          )}
+          {/* Audience + Concentration & Size */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#6D6457]">
+            {audienceLabel && (
+              <span className="text-[9px] font-semibold uppercase tracking-[0.15em] text-[#A18454]">
+                {audienceLabel}
+              </span>
+            )}
 
-          {/* Concentration and Size */}
-          {(concentration || size) && (
-            <p className="mt-1 text-[11px] font-medium tracking-wide text-[#6D6457]">
-              {concentration}
+            {audienceLabel && (concentration || size) && (
+              <span className="text-[#CFC4B0]">•</span>
+            )}
 
-              {concentration && size && (
-                <span className="mx-1.5 text-[#C5A46D]">·</span>
-              )}
-
-              {size && (
-                <span className="uppercase">{size}</span>
-              )}
-            </p>
-          )}
+            {(concentration || size) && (
+              <span className="truncate font-medium">
+                {concentration}
+                {concentration && size && (
+                  <span className="mx-1 text-[#B18B50]">·</span>
+                )}
+                {size && <span className="uppercase">{size}</span>}
+              </span>
+            )}
+          </div>
 
           {/* Fragrance Notes */}
-          {notes.length > 0 && (
-            <p className="mt-3 line-clamp-1 font-serif text-[12px] italic text-[#4C453B] sm:text-[13px]">
-              <span className="mr-1.5 font-sans text-[9px] font-semibold uppercase tracking-widest text-[#8C6A32]">
+          {Array.isArray(notes) && notes.length > 0 && (
+            <p className="mt-2.5 line-clamp-1 font-serif text-[12px] italic text-[#554D42]">
+              <span className="mr-1.5 not-italic font-sans text-[8.5px] font-semibold uppercase tracking-[0.16em] text-[#8C6A32]">
                 Notes:
               </span>
-
               {notes.slice(0, 3).join(' · ')}
             </p>
           )}
         </div>
 
-        {/* Price and Add to Bag */}
-        <div className="mt-4 border-t border-[#ECE4D5] pt-3.5">
+        {/* Price & Actions */}
+        <div className="mt-4 border-t border-[#ECE4D5] pt-3">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[15px] font-semibold tracking-tight text-[#171512] sm:text-[17px]">
-                {formatPrice(price)}
-              </p>
-
-              {oldPrice && oldPrice > price && (
-                <p className="mt-1 text-[11px] text-[#8E8477] line-through">
-                  {formatPrice(oldPrice)}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-1.5">
+                <p className="text-[15px] font-semibold tabular-nums tracking-tight text-[#171512] sm:text-[16.5px]">
+                  {formatPrice(price)}
                 </p>
-              )}
+
+                {hasDiscount && (
+                  <p className="text-[11px] tabular-nums text-[#8E8477] line-through">
+                    {formatPrice(oldPrice)}
+                  </p>
+                )}
+              </div>
             </div>
 
             <Link
-              to={`/product/${id}`}
+              to={productUrl}
               aria-label={`View ${name} details`}
-              className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#DED5C5] text-[#51483A] transition-all hover:border-[#B18B50] hover:bg-[#B18B50] hover:text-white"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xs border border-[#DED5C5] bg-[#F8F6F1] text-[#51483A] transition-colors hover:border-[#B18B50] hover:bg-[#B18B50] hover:text-[#171512]"
             >
-              <ArrowUpRight size={15} />
+              <ArrowUpRight size={14} />
             </Link>
           </div>
 
-          {/* Add to Bag */}
+          {/* Add to Bag CTA */}
           <button
             type="button"
             onClick={handleAdd}
             disabled={!inStock}
-            className={`mt-4 flex min-h-[42px] w-full items-center justify-center gap-2 text-[9px] font-semibold uppercase tracking-[0.18em] transition-all duration-300 active:scale-[0.98] sm:text-[10px] ${
-              !inStock
-                ? 'cursor-not-allowed bg-neutral-200 text-neutral-500'
+            onMouseEnter={() => setIsCtaHovered(true)}
+            onMouseLeave={() => setIsCtaHovered(false)}
+            onFocus={() => setIsCtaHovered(true)}
+            onBlur={() => setIsCtaHovered(false)}
+            style={{
+              backgroundColor: ctaBg,
+              color: ctaText,
+              borderColor: !inStock
+                ? '#DCD5C8'
                 : added
-                  ? 'bg-[#2E5A3E] text-white'
-                  : 'bg-[#171512] text-[#E8D5B2] hover:bg-[#C5A46D] hover:text-[#171512]'
-            }`}
+                  ? '#255237'
+                  : isCtaHovered
+                    ? '#C5A46D'
+                    : '#171512',
+            }}
+            className="mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xs border px-3 text-[9.5px] font-semibold uppercase tracking-[0.18em] transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed sm:text-[10px]"
           >
             {added ? (
               <>
-                <Check size={15} strokeWidth={2.2} />
-                Added to Bag
+                <Check size={14} strokeWidth={2.2} style={{ color: ctaText }} />
+                <span style={{ color: ctaText }}>Added to Bag</span>
               </>
             ) : (
               <>
-                <ShoppingBag size={14} strokeWidth={1.75} />
-                {inStock ? 'Add to Bag' : 'Unavailable'}
+                <ShoppingBag
+                  size={14}
+                  strokeWidth={1.75}
+                  style={{ color: ctaText }}
+                />
+                <span style={{ color: ctaText }}>
+                  {inStock ? 'Add to Bag' : 'Unavailable'}
+                </span>
               </>
             )}
           </button>
