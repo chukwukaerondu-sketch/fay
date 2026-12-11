@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import ProductCard from '../components/ProductCard'
+import ProductCard from '../components/Productcard'
 import useCartStore from '../store/cartstore'
 import useWishlistStore from '../store/wishliststore'
 

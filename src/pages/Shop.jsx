@@ -15,7 +15,7 @@ import {
   Filter,
 } from 'lucide-react'
 
-import ProductCard from '../components/ProductCard'
+import ProductCard from '../components/Productcard'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const ITEMS_PER_PAGE = 20
