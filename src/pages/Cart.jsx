@@ -16,10 +16,12 @@ import {
   AlertCircle,
   X,
 } from 'lucide-react'
+import { toast } from 'sonner'
 
 import useCartStore from '../store/cartstore'
 import { formatPrice } from '../data/mockData'
 
+const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const WHATSAPP_NUMBER = '' // Use digits only, e.g. 2348012345678
 
 const Cart = () => {
@@ -109,7 +111,7 @@ const Cart = () => {
     setTouchedFields((prev) => ({ ...prev, [field]: true }))
   }
 
-  const handleConfirmWhatsAppOrder = (e) => {
+  const handleConfirmWhatsAppOrder = async (e) => {
     e.preventDefault()
     if (!items.length || checkoutLoading) return
 
@@ -140,63 +142,113 @@ const Cart = () => {
     setFormError('')
     setCheckoutLoading(true)
 
-    const orderDetails = items
-      .map((item, index) => {
-        const sizeLabel = item.selectedSize || item.size || 'Standard Size'
-
-        return (
-          `${index + 1}. ${item.name}\n` +
-          `   Size: ${sizeLabel}\n` +
-          `   Quantity: ${item.quantity}\n` +
-          `   Unit Price: ${formatPrice(item.price)}\n` +
-          `   Subtotal: ${formatPrice(item.price * item.quantity)}`
-        )
-      })
-      .join('\n\n')
-
-    const noteLine = orderNote.trim()
-      ? `\n   Gift / Extra Note: ${orderNote.trim()}`
-      : ''
-
-    const message = [
-      "Hello Fay'sParfique! I'd like to place an order.",
-      '',
-      'CUSTOMER DETAILS',
-      '--------------------------------',
-      `Name: ${trimmedName}`,
-      `Phone: ${trimmedPhone}`,
-      `Delivery Address: ${trimmedAddress}${noteLine}`,
-      '',
-      'MY ORDER',
-      '--------------------------------',
-      orderDetails,
-      '',
-      '--------------------------------',
-      `Total Items: ${itemCount}`,
-      `Estimated Subtotal: ${formatPrice(subtotal)}`,
-      '',
-      'Please confirm product availability and delivery fees.',
-      'Thank you!',
-    ].join('\n')
-
-    const baseUrl = WHATSAPP_NUMBER.trim()
-      ? `https://wa.me/${WHATSAPP_NUMBER.trim()}`
-      : 'https://wa.me/'
-
-    const whatsappUrl = `${baseUrl}?text=${encodeURIComponent(message)}`
-
     try {
+      const orderPayload = {
+        customerName: trimmedName,
+        phone: trimmedPhone,
+        address: trimmedAddress,
+        note: orderNote.trim(),
+        items: items.map((item) => ({
+          productId: item.id,
+          name: item.name,
+          quantity: item.quantity || 1,
+          price: Number(item.price) || 0,
+        })),
+      }
+
+      const res = await fetch(`${API_BASE}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orderPayload),
+      })
+
+      const data = await res.json().catch(() => null)
+      if (!res.ok || data?.success === false) {
+        throw new Error(
+          data?.message ||
+            data?.data?.message ||
+            'Unable to create your order before redirecting to WhatsApp.'
+        )
+      }
+
+      const createdOrder = data?.data?.order
+      const orderRef = createdOrder?.number || createdOrder?.id || ''
+
+      const orderDetails = items
+        .map((item, index) => {
+          const sizeLabel = item.selectedSize || item.size || 'Standard Size'
+
+          return (
+            `${index + 1}. ${item.name}\n` +
+            `   Size: ${sizeLabel}\n` +
+            `   Quantity: ${item.quantity}\n` +
+            `   Unit Price: ${formatPrice(item.price)}\n` +
+            `   Subtotal: ${formatPrice(item.price * item.quantity)}`
+          )
+        })
+        .join('\n\n')
+
+      const noteLine = orderNote.trim()
+        ? `\n   Gift / Extra Note: ${orderNote.trim()}`
+        : ''
+
+      const orderRefLine = orderRef ? `Order Reference: #${orderRef}\n` : ''
+
+      const message = [
+        "Hello Fay'sParfique! I'd like to place an order.",
+        orderRefLine ? orderRefLine.trim() : '',
+        '',
+        'CUSTOMER DETAILS',
+        '--------------------------------',
+        `Name: ${trimmedName}`,
+        `Phone: ${trimmedPhone}`,
+        `Delivery Address: ${trimmedAddress}${noteLine}`,
+        '',
+        'MY ORDER',
+        '--------------------------------',
+        orderDetails,
+        '',
+        '--------------------------------',
+        `Total Items: ${itemCount}`,
+        `Estimated Subtotal: ${formatPrice(subtotal)}`,
+        '',
+        'Please confirm product availability and delivery fees.',
+        'Thank you!',
+      ]
+        .filter((line, idx, arr) => {
+          if (line === '' && arr[idx - 1] === '') return false
+          return true
+        })
+        .join('\n')
+
+      const baseUrl = WHATSAPP_NUMBER.trim()
+        ? `https://wa.me/${WHATSAPP_NUMBER.trim()}`
+        : 'https://wa.me/'
+
+      const whatsappUrl = `${baseUrl}?text=${encodeURIComponent(message)}`
+
+      clearCart()
+      setOrderNote('')
+      setModalOpen(false)
+      toast.success(
+        orderRef
+          ? `Order #${orderRef} created. Redirecting to WhatsApp...`
+          : 'Order created. Redirecting to WhatsApp...'
+      )
+
       const openedWindow = window.open(
         whatsappUrl,
         '_blank',
         'noopener,noreferrer'
       )
 
-      // Reset the loading state regardless of popup-blocker behaviour.
       if (!openedWindow) {
         window.location.href = whatsappUrl
       }
-      setModalOpen(false)
+    } catch (err) {
+      const msg = err.message || 'Could not create order.'
+      setFormError(msg)
+      toast.error(msg)
     } finally {
       setCheckoutLoading(false)
     }
@@ -608,7 +660,7 @@ const Cart = () => {
                 className="fixed inset-0 bg-[#11100E]/60 backdrop-blur-[2px]"
               />
 
-              {/* Modal Card (Bottom sheet on small mobile, centered card on sm+) */}
+              {/* Modal Card */}
               <motion.div
                 initial={{ opacity: 0, y: 28, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -767,12 +819,12 @@ const Cart = () => {
                     >
                       <MessageCircle size={16} strokeWidth={1.75} />
                       {checkoutLoading
-                        ? 'Opening WhatsApp...'
+                        ? 'Creating Order...'
                         : 'Continue to WhatsApp'}
                     </button>
 
                     <p className="mt-2.5 text-center text-[10px] leading-relaxed text-[#7F766A]">
-                      Opens WhatsApp with your details and bag ready to send.
+                      Saves your order and opens WhatsApp with your details ready to send.
                     </p>
                   </div>
                 </form>

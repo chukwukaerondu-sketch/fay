@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Helmet } from 'react-helmet-async'
@@ -12,6 +12,7 @@ import {
   Clock,
   Truck,
   AlertCircle,
+  ExternalLink,
 } from 'lucide-react'
 
 const WHATSAPP_NUMBER = '2347012387409'
@@ -20,6 +21,8 @@ const INSTAGRAM_URL =
   'https://www.instagram.com/fays_parfique?hvrq=ZHJ1czdvM2l2ZjNj&utm_source=qr'
 const TIKTOK_URL =
   'https://www.tiktok.com/@faysscentique?_r=1&_t=ZS-9C6ddVtLj8x'
+
+const MAX_MESSAGE_LENGTH = 600
 
 const inquiryTopics = [
   'Scent Recommendation',
@@ -68,6 +71,21 @@ function TikTokIcon({ size = 18, strokeWidth = 1.6, className = '' }) {
   )
 }
 
+function buildWhatsAppMessage({ name, phoneOrHandle, topic, message }) {
+  const lines = [
+    "Hello Fay'sParfique! I'd like to reach out regarding an inquiry.",
+    '',
+    `Name: ${name.trim()}`,
+  ]
+
+  if (phoneOrHandle.trim()) {
+    lines.push(`Contact: ${phoneOrHandle.trim()}`)
+  }
+
+  lines.push(`Topic: ${topic}`, '', 'Message:', message.trim())
+  return lines.join('\n')
+}
+
 export default function Contact() {
   const [name, setName] = useState('')
   const [phoneOrHandle, setPhoneOrHandle] = useState('')
@@ -76,6 +94,11 @@ export default function Contact() {
   const [formError, setFormError] = useState('')
   const [submittedSummary, setSubmittedSummary] = useState(null)
   const [copiedPhone, setCopiedPhone] = useState(false)
+  const [copiedMessage, setCopiedMessage] = useState(false)
+  const [isWaHovered, setIsWaHovered] = useState(false)
+
+  const nameInputRef = useRef(null)
+  const messageInputRef = useRef(null)
 
   const handleCopyPhone = async () => {
     try {
@@ -87,32 +110,44 @@ export default function Contact() {
     }
   }
 
-  const handleWhatsAppSubmit = (e) => {
-    e.preventDefault()
+  const formattedMessage = buildWhatsAppMessage({
+    name: name || 'Your Name',
+    phoneOrHandle,
+    topic,
+    message: message || 'Your inquiry message...',
+  })
 
-    if (!name.trim() || !message.trim()) {
-      setFormError('Please enter your name and your message before sending.')
+  const handleCopyFormattedMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(formattedMessage)
+      setCopiedMessage(true)
+      setTimeout(() => setCopiedMessage(false), 1800)
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  const submitForm = () => {
+    if (!name.trim()) {
+      setFormError('Please enter your name before sending.')
+      nameInputRef.current?.focus()
+      return
+    }
+
+    if (!message.trim()) {
+      setFormError('Please enter your message before sending.')
+      messageInputRef.current?.focus()
       return
     }
 
     setFormError('')
 
-    const contactLine = phoneOrHandle.trim()
-      ? `Contact: ${phoneOrHandle.trim()}\n`
-      : ''
-
-    const whatsappText = [
-      "Hello Fay'sParfique! I'd like to reach out regarding an inquiry.",
-      '',
-      `Name: ${name.trim()}`,
-      contactLine.trimEnd(),
-      `Topic: ${topic}`,
-      '',
-      'Message:',
-      message.trim(),
-    ]
-      .filter((line) => line !== undefined)
-      .join('\n')
+    const whatsappText = buildWhatsAppMessage({
+      name,
+      phoneOrHandle,
+      topic,
+      message,
+    })
 
     const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
       whatsappText
@@ -133,6 +168,18 @@ export default function Contact() {
     }
   }
 
+  const handleWhatsAppSubmit = (e) => {
+    e.preventDefault()
+    submitForm()
+  }
+
+  const handleTextareaKeyDown = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault()
+      submitForm()
+    }
+  }
+
   return (
     <>
       <Helmet>
@@ -143,10 +190,10 @@ export default function Contact() {
         />
       </Helmet>
 
-      <main className="min-h-screen overflow-x-clip bg-[#F8F6F1] pb-20 text-[#171512]">
+      <main className="min-h-screen overflow-x-clip bg-[#F8F6F1] pb-24 font-sans text-[#171512] antialiased">
         {/* Editorial Dark Header */}
-        <section className="relative overflow-hidden bg-[#11100E] px-4 py-12 text-center text-white sm:px-6 md:py-20">
-          <div className="pointer-events-none absolute inset-0 opacity-[0.07]">
+        <section className="relative overflow-hidden bg-[#11100E] px-4 py-14 text-center text-white sm:px-6 md:py-20">
+          <div className="pointer-events-none absolute inset-0 opacity-[0.08]">
             <div className="absolute -left-20 -top-20 h-64 w-64 rounded-full border border-[#C5A46D] sm:h-72 sm:w-72" />
             <div className="absolute -bottom-28 -right-20 h-80 w-80 rounded-full border border-[#C5A46D] sm:h-96 sm:w-96" />
           </div>
@@ -163,15 +210,15 @@ export default function Contact() {
               </span>
             </div>
 
-            <p className="mb-2 text-[9.5px] font-semibold uppercase tracking-[0.34em] text-[#C5A46D] sm:mb-3 sm:text-[10px] sm:tracking-[0.4em]">
+            <p className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.26em] text-[#C5A46D] sm:text-xs sm:tracking-[0.3em]">
               Concierge & Inquiries
             </p>
 
-            <h1 className="font-serif text-[34px] font-light tracking-wide text-white sm:text-5xl md:text-6xl">
+            <h1 className="font-serif text-4xl font-normal tracking-tight text-white sm:text-5xl md:text-[3.5rem] md:leading-[1.1]">
               Get in Touch
             </h1>
 
-            <p className="mx-auto mt-3.5 max-w-md text-[12.5px] leading-[1.8] text-white/60 sm:mt-5 sm:text-sm sm:leading-7">
+            <p className="mx-auto mt-4 max-w-lg text-sm leading-relaxed text-white/70 sm:text-[15px] sm:leading-[1.75]">
               Looking for a signature scent, checking availability, or planning a
               gift? Reach us directly on WhatsApp or follow our latest drops.
             </p>
@@ -180,10 +227,10 @@ export default function Contact() {
 
         {/* Main Content */}
         <section className="mx-auto max-w-[1320px] px-4 pt-8 sm:px-8 sm:pt-12 lg:px-12">
-          <div className="mb-6 sm:mb-8">
+          <div className="mb-6 flex items-center justify-between sm:mb-8">
             <Link
               to="/shop"
-              className="inline-flex min-h-[36px] items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#777168] transition-colors hover:text-[#171512]"
+              className="inline-flex min-h-[38px] items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-[#6A635A] transition-colors hover:text-[#171512]"
             >
               <ArrowLeft size={14} />
               <span>Back to Collection</span>
@@ -194,29 +241,29 @@ export default function Contact() {
             {/* Left Column: Direct Channels & Store Info */}
             <div className="space-y-5">
               <div>
-                <div className="mb-1.5 flex items-center gap-2.5">
+                <div className="mb-2 flex items-center gap-2.5">
                   <span className="h-px w-6 bg-[#B18B50]" />
-                  <p className="text-[9.5px] font-semibold uppercase tracking-[0.26em] text-[#A18454]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#9A7A48]">
                     Direct Channels
                   </p>
                 </div>
-                <h2 className="font-serif text-2xl font-normal text-[#171512] sm:text-3xl">
+                <h2 className="font-serif text-[1.75rem] font-normal leading-tight text-[#171512] sm:text-[2rem]">
                   Connect with Fay'sParfique
                 </h2>
               </div>
 
               {/* WhatsApp Card */}
-              <div className="border border-[#E6DED2] bg-[#FCFBF8] p-5 shadow-[0_12px_32px_rgba(23,21,18,0.03)] sm:p-6">
+              <div className="border border-[#E6DED2] bg-[#FCFBF8] p-5 shadow-[0_12px_32px_rgba(23,21,18,0.03)] transition-colors hover:border-[#DFD2BC] sm:p-6">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DFD0B1] bg-[#F5F0E6] text-[#A18454]">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DFD0B1] bg-[#F5F0E6] text-[#9A7A48]">
                       <MessageCircle size={18} strokeWidth={1.6} />
                     </span>
                     <div>
-                      <p className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#A18454]">
+                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[#9A7A48]">
                         Fastest Response
                       </p>
-                      <h3 className="font-serif text-xl font-normal text-[#171512]">
+                      <h3 className="font-serif text-xl font-normal leading-snug text-[#171512]">
                         WhatsApp Concierge
                       </h3>
                     </div>
@@ -226,26 +273,26 @@ export default function Contact() {
                     type="button"
                     onClick={handleCopyPhone}
                     aria-label="Copy WhatsApp phone number"
-                    className="inline-flex min-h-[34px] items-center gap-1.5 border border-[#DDD4C6] bg-[#F8F6F1] px-2.5 text-[10px] font-medium text-[#514A40] transition-colors hover:border-[#B18B50] hover:text-[#171512]"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#DDD4C6] bg-[#F8F6F1] px-3 text-xs font-medium text-[#514A40] transition-colors hover:border-[#B18B50] hover:text-[#171512]"
                   >
                     {copiedPhone ? (
                       <>
-                        <Check size={12} className="text-[#5E825A]" />
-                        <span className="text-[#5E825A]">Copied</span>
+                        <Check size={13} className="text-[#4F774B]" />
+                        <span className="text-[#4F774B]">Copied</span>
                       </>
                     ) : (
                       <>
-                        <Copy size={12} />
+                        <Copy size={13} />
                         <span>Copy</span>
                       </>
                     )}
                   </button>
                 </div>
 
-                <p className="mt-3 text-sm font-medium text-[#171512] tabular-nums">
+                <p className="mt-3.5 text-[15px] font-semibold tracking-normal text-[#171512] tabular-nums">
                   {WHATSAPP_DISPLAY}
                 </p>
-                <p className="mt-1 text-[12px] leading-relaxed text-[#756C60]">
+                <p className="mt-1.5 text-[13px] leading-relaxed text-[#6E665B]">
                   Chat directly for scent guidance, order confirmations, and
                   delivery coordination.
                 </p>
@@ -256,10 +303,24 @@ export default function Contact() {
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-4 flex min-h-[46px] w-full items-center justify-center gap-2 bg-[#171512] px-5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2] transition-all hover:bg-[#B18B50] hover:text-[#171512]"
+                  onMouseEnter={() => setIsWaHovered(true)}
+                  onMouseLeave={() => setIsWaHovered(false)}
+                  onFocus={() => setIsWaHovered(true)}
+                  onBlur={() => setIsWaHovered(false)}
+                  style={{
+                    backgroundColor: isWaHovered ? '#B18B50' : '#171512',
+                    color: isWaHovered ? '#171512' : '#E8D5B2',
+                  }}
+                  className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 px-5 text-xs font-semibold uppercase tracking-[0.16em] transition-all duration-200"
                 >
-                  <MessageCircle size={15} />
-                  <span>Chat on WhatsApp</span>
+                  <MessageCircle size={15} className="shrink-0" />
+                  <span
+                    style={{ color: isWaHovered ? '#171512' : '#E8D5B2' }}
+                    className="whitespace-nowrap"
+                  >
+                    Chat on WhatsApp
+                  </span>
+                  <ExternalLink size={13} className="shrink-0 opacity-80" />
                 </a>
               </div>
 
@@ -269,27 +330,27 @@ export default function Contact() {
                   href={INSTAGRAM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="group flex flex-col justify-between border border-[#E6DED2] bg-[#FCFBF8] p-5 transition-all hover:border-[#B18B50] hover:shadow-[0_12px_28px_rgba(23,21,18,0.05)]"
+                  className="group flex flex-col justify-between border border-[#E6DED2] bg-[#FCFBF8] p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B18B50] hover:shadow-[0_12px_28px_rgba(23,21,18,0.05)]"
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E6DED2] bg-[#F8F6F1] text-[#A18454] transition-colors group-hover:border-[#B18B50] group-hover:bg-[#171512] group-hover:text-[#E8D5B2]">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E6DED2] bg-[#F8F6F1] text-[#9A7A48] transition-colors group-hover:border-[#B18B50] group-hover:bg-[#171512] group-hover:text-[#E8D5B2]">
                         <InstagramIcon size={16} strokeWidth={1.6} />
                       </span>
-                      <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-[#A18454]">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#9A7A48]">
                         Instagram
                       </span>
                     </div>
 
-                    <h3 className="mt-3.5 font-serif text-lg font-normal text-[#171512]">
+                    <h3 className="mt-3.5 font-serif text-lg font-normal leading-snug text-[#171512]">
                       @fays_parfique
                     </h3>
-                    <p className="mt-1 text-[11.5px] leading-relaxed text-[#756C60]">
+                    <p className="mt-1 text-[12.5px] leading-relaxed text-[#6E665B]">
                       Bottle showcases, restock alerts, and curated scent edits.
                     </p>
                   </div>
 
-                  <span className="mt-4 inline-block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#171512] underline decoration-[#B18B50]/60 underline-offset-4 group-hover:text-[#A18454]">
+                  <span className="mt-4 inline-block text-xs font-semibold tracking-wide text-[#171512] underline decoration-[#B18B50]/60 underline-offset-4 transition-colors group-hover:text-[#9A7A48]">
                     Visit Instagram →
                   </span>
                 </a>
@@ -298,27 +359,27 @@ export default function Contact() {
                   href={TIKTOK_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="group flex flex-col justify-between border border-[#E6DED2] bg-[#FCFBF8] p-5 transition-all hover:border-[#B18B50] hover:shadow-[0_12px_28px_rgba(23,21,18,0.05)]"
+                  className="group flex flex-col justify-between border border-[#E6DED2] bg-[#FCFBF8] p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B18B50] hover:shadow-[0_12px_28px_rgba(23,21,18,0.05)]"
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E6DED2] bg-[#F8F6F1] text-[#A18454] transition-colors group-hover:border-[#B18B50] group-hover:bg-[#171512] group-hover:text-[#E8D5B2]">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E6DED2] bg-[#F8F6F1] text-[#9A7A48] transition-colors group-hover:border-[#B18B50] group-hover:bg-[#171512] group-hover:text-[#E8D5B2]">
                         <TikTokIcon size={16} strokeWidth={1.6} />
                       </span>
-                      <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-[#A18454]">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#9A7A48]">
                         TikTok
                       </span>
                     </div>
 
-                    <h3 className="mt-3.5 font-serif text-lg font-normal text-[#171512]">
+                    <h3 className="mt-3.5 font-serif text-lg font-normal leading-snug text-[#171512]">
                       @fayscentique
                     </h3>
-                    <p className="mt-1 text-[11.5px] leading-relaxed text-[#756C60]">
+                    <p className="mt-1 text-[12.5px] leading-relaxed text-[#6E665B]">
                       Scent breakdowns, wear notes, and unboxing moments.
                     </p>
                   </div>
 
-                  <span className="mt-4 inline-block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#171512] underline decoration-[#B18B50]/60 underline-offset-4 group-hover:text-[#A18454]">
+                  <span className="mt-4 inline-block text-xs font-semibold tracking-wide text-[#171512] underline decoration-[#B18B50]/60 underline-offset-4 transition-colors group-hover:text-[#9A7A48]">
                     Visit TikTok →
                   </span>
                 </a>
@@ -333,10 +394,10 @@ export default function Contact() {
                     className="mt-0.5 shrink-0 text-[#B18B50]"
                   />
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[#171512]">
+                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#171512]">
                       Prompt Replies
                     </p>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[#756C60]">
+                    <p className="mt-1 text-xs leading-relaxed text-[#6E665B]">
                       Direct assistance via WhatsApp & social DMs.
                     </p>
                   </div>
@@ -349,10 +410,10 @@ export default function Contact() {
                     className="mt-0.5 shrink-0 text-[#B18B50]"
                   />
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[#171512]">
+                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#171512]">
                       Tailored Delivery
                     </p>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[#756C60]">
+                    <p className="mt-1 text-xs leading-relaxed text-[#6E665B]">
                       Dispatch arrangements confirmed per location.
                     </p>
                   </div>
@@ -362,19 +423,19 @@ export default function Contact() {
 
             {/* Right Column: Interactive Message Form */}
             <div className="border border-[#E6DED2] bg-[#FCFBF8] p-5 shadow-[0_18px_45px_rgba(23,21,18,0.04)] sm:p-8">
-              <div className="mb-5 flex items-center gap-3 sm:mb-6">
+              <div className="mb-4 flex items-center gap-3">
                 <span className="h-px w-6 bg-[#B18B50]" />
-                <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-[#A18454]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#9A7A48]">
                   Send a Note
                 </p>
               </div>
 
-              <h2 className="font-serif text-2xl font-normal text-[#171512] sm:text-3xl">
+              <h2 className="font-serif text-[1.75rem] font-normal leading-tight text-[#171512] sm:text-[2rem]">
                 Start a Conversation
               </h2>
-              <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#756C60]">
-                Fill out your details below and we'll format your message
-                straight into WhatsApp.
+              <p className="mt-1.5 text-[13px] leading-relaxed text-[#6E665B]">
+                Select a topic and enter your note below. We format it cleanly
+                for WhatsApp so you can send in one tap.
               </p>
 
               <form
@@ -385,7 +446,7 @@ export default function Contact() {
                 {formError && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2 border border-[#E2B8B0] bg-[#FDF4F2] px-3.5 py-2.5 text-[11.5px] leading-snug text-[#9C4A3B]"
+                    className="flex items-start gap-2.5 border border-[#E2B8B0] bg-[#FDF4F2] px-3.5 py-2.5 text-xs leading-snug text-[#9C4A3B]"
                   >
                     <AlertCircle
                       size={15}
@@ -396,21 +457,21 @@ export default function Contact() {
                 )}
 
                 {submittedSummary && !formError && (
-                  <div className="border border-[#C9DBC7] bg-[#F3F8F2] px-3.5 py-3 text-[11.5px] leading-relaxed text-[#3D5C39]">
+                  <div className="border border-[#C9DBC7] bg-[#F3F8F2] px-3.5 py-3 text-xs leading-relaxed text-[#3D5C39]">
                     <p className="font-semibold">
                       Ready on WhatsApp for {submittedSummary.name}
                     </p>
-                    <p className="mt-0.5 text-[11px] opacity-85">
+                    <p className="mt-0.5 text-xs opacity-90">
                       Topic: {submittedSummary.topic} · Prepared at{' '}
                       {submittedSummary.time}. If WhatsApp didn't open, tap
-                      Send again.
+                      Send again or copy the note below.
                     </p>
                   </div>
                 )}
 
                 {/* Topic Pills */}
                 <div>
-                  <span className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-[#514A40]">
                     How Can We Help?
                   </span>
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -420,11 +481,12 @@ export default function Contact() {
                         <button
                           key={item}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setTopic(item)}
-                          className={`min-h-[36px] rounded-full border px-3.5 py-1.5 text-[10.5px] transition-all ${
+                          className={`min-h-[38px] rounded-full border px-3.5 py-1.5 text-xs transition-all duration-150 ${
                             active
-                              ? 'border-[#171512] bg-[#171512] font-medium text-[#E8D5B2]'
-                              : 'border-[#DDD4C6] bg-[#F8F6F1] text-[#514A40] hover:border-[#B18B50]'
+                              ? 'border-[#171512] bg-[#171512] font-medium text-[#E8D5B2] shadow-xs'
+                              : 'border-[#DDD4C6] bg-[#F8F6F1] text-[#514A40] hover:border-[#B18B50] hover:text-[#171512]'
                           }`}
                         >
                           {item}
@@ -439,11 +501,12 @@ export default function Contact() {
                   <div>
                     <label
                       htmlFor="contact-name"
-                      className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
+                      className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-[#514A40]"
                     >
                       Your Name <span className="text-[#9C4A3B]">*</span>
                     </label>
                     <input
+                      ref={nameInputRef}
                       id="contact-name"
                       type="text"
                       autoComplete="name"
@@ -453,14 +516,14 @@ export default function Contact() {
                         if (formError) setFormError('')
                       }}
                       placeholder="e.g. Tolu Adeyemi"
-                      className="mt-1.5 h-11 w-full border border-[#DDD4C6] bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:border-[#B18B50] focus:bg-white focus:outline-none sm:text-[13px]"
+                      className="mt-1.5 h-11 w-full border border-[#DDD4C6] bg-[#F8F6F1] px-3.5 text-sm text-[#171512] placeholder-[#9B9285] transition-colors focus:border-[#B18B50] focus:bg-white focus:outline-none"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="contact-handle"
-                      className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
+                      className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-[#514A40]"
                     >
                       Phone or @Handle (Optional)
                     </label>
@@ -470,40 +533,81 @@ export default function Contact() {
                       value={phoneOrHandle}
                       onChange={(e) => setPhoneOrHandle(e.target.value)}
                       placeholder="e.g. 0802 000 0000"
-                      className="mt-1.5 h-11 w-full border border-[#DDD4C6] bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:border-[#B18B50] focus:bg-white focus:outline-none sm:text-[13px]"
+                      className="mt-1.5 h-11 w-full border border-[#DDD4C6] bg-[#F8F6F1] px-3.5 text-sm text-[#171512] placeholder-[#9B9285] transition-colors focus:border-[#B18B50] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </div>
 
                 {/* Message */}
                 <div>
-                  <label
-                    htmlFor="contact-message"
-                    className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
-                  >
-                    Message <span className="text-[#9C4A3B]">*</span>
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="contact-message"
+                      className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-[#514A40]"
+                    >
+                      Message <span className="text-[#9C4A3B]">*</span>
+                    </label>
+                    <span className="text-xs text-[#7D7468] tabular-nums">
+                      {message.length}/{MAX_MESSAGE_LENGTH}
+                    </span>
+                  </div>
                   <textarea
+                    ref={messageInputRef}
                     id="contact-message"
                     rows={4}
+                    maxLength={MAX_MESSAGE_LENGTH}
                     value={message}
+                    onKeyDown={handleTextareaKeyDown}
                     onChange={(e) => {
                       setMessage(e.target.value)
                       if (formError) setFormError('')
                     }}
                     placeholder="Tell us the fragrance notes or occasion you have in mind, or ask about an order..."
-                    className="mt-1.5 w-full resize-none border border-[#DDD4C6] bg-[#F8F6F1] p-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:border-[#B18B50] focus:bg-white focus:outline-none sm:text-[13px]"
+                    className="mt-1.5 w-full resize-none border border-[#DDD4C6] bg-[#F8F6F1] p-3.5 text-sm leading-relaxed text-[#171512] placeholder-[#9B9285] transition-colors focus:border-[#B18B50] focus:bg-white focus:outline-none"
                   />
+                </div>
+
+                {/* Live WhatsApp Message Preview */}
+                <div className="border border-[#E6DED2] bg-[#F4F0E8]/80 p-3.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#7D715E]">
+                      WhatsApp Preview
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyFormattedMessage}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#514A40] transition-colors hover:text-[#171512]"
+                    >
+                      {copiedMessage ? (
+                        <>
+                          <Check size={12} className="text-[#4F774B]" />
+                          <span className="text-[#4F774B]">Copied note</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={12} />
+                          <span>Copy note</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#5A5247]">
+                    {formattedMessage}
+                  </pre>
                 </div>
 
                 {/* Submit Button */}
                 <button
                   type="submit"
-                  className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2.5 bg-[#171512] px-6 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2] shadow-[0_10px_24px_rgba(23,21,18,0.12)] transition-all duration-200 hover:bg-[#B18B50] hover:text-[#171512]"
+                  className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2.5 bg-[#171512] px-6 text-xs font-semibold uppercase tracking-[0.16em] text-[#E8D5B2] shadow-[0_10px_24px_rgba(23,21,18,0.12)] transition-all duration-200 hover:bg-[#B18B50] hover:text-[#171512]"
                 >
                   <Send size={15} />
                   <span>Send via WhatsApp</span>
                 </button>
+
+                <p className="text-center text-xs text-[#7D7468]">
+                  Tip: Press Ctrl+Enter (or Cmd+Enter) to open WhatsApp quickly.
+                </p>
               </form>
             </div>
           </div>

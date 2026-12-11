@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   Search,
   SlidersHorizontal,
@@ -12,18 +12,21 @@ import {
   RotateCcw,
   Check,
   ArrowUp,
+  Filter,
 } from 'lucide-react'
-
-import {
-  products,
-  categories,
-  scentFamilies,
-  formatPrice,
-} from '../data/mockData'
 
 import ProductCard from '../components/ProductCard'
 
+const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const ITEMS_PER_PAGE = 20
+const DEFAULT_MAX_PRICE = 60000
+
+const formatPrice = (amount) =>
+  new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency: 'NGN',
+    maximumFractionDigits: 0,
+  }).format(Number(amount) || 0)
 
 const sortOptions = [
   { value: 'featured', label: 'Featured' },
@@ -49,20 +52,117 @@ export default function Shop({
   const [searchParams, setSearchParams] = useSearchParams()
   const catalogTopRef = useRef(null)
   const isInitialMountRef = useRef(true)
+  const prefersReducedMotion = useReducedMotion()
 
   const urlCategory = searchParams.get('category') || 'all'
   const urlSearch = searchParams.get('search') || ''
 
+  const [catalogProducts, setCatalogProducts] = useState([])
+  const [catalogCategories, setCatalogCategories] = useState([])
+  const [loadingCatalog, setLoadingCatalog] = useState(true)
+
   const [selectedCategory, setSelectedCategory] = useState(urlCategory)
   const [selectedFamily, setSelectedFamily] = useState('All')
   const [selectedConcentration, setSelectedConcentration] = useState('All')
-  const [maxPrice, setMaxPrice] = useState(60000)
+  const [maxPrice, setMaxPrice] = useState(DEFAULT_MAX_PRICE)
+  const [priceCeiling, setPriceCeiling] = useState(DEFAULT_MAX_PRICE)
   const [onlyInStock, setOnlyInStock] = useState(false)
   const [searchQuery, setSearchQuery] = useState(urlSearch)
   const [sortBy, setSortBy] = useState('featured')
   const [currentPage, setCurrentPage] = useState(1)
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false)
   const [showBackToTop, setShowBackToTop] = useState(false)
+
+  useEffect(() => {
+    let active = true
+
+    const loadStorefrontData = async () => {
+      setLoadingCatalog(true)
+      try {
+        const [prodRes, catRes] = await Promise.all([
+          fetch(`${API_BASE}/products`, {
+            method: 'GET',
+            headers: { 'Content-Type': 'application/json' },
+          }),
+          fetch(`${API_BASE}/categories`, {
+            method: 'GET',
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ])
+
+        const prodJson = await prodRes.json().catch(() => null)
+        if (
+          active &&
+          prodRes.ok &&
+          prodJson?.success &&
+          Array.isArray(prodJson?.data?.products)
+        ) {
+          const liveProducts = prodJson.data.products.map((item) => ({
+            ...item,
+            price: Number(item.price) || 0,
+            oldPrice:
+              item.oldPrice !== null && item.oldPrice !== undefined
+                ? Number(item.oldPrice)
+                : null,
+            rating: Number(item.rating) || 0,
+            reviewCount: Number(item.reviewCount) || 0,
+            notes: Array.isArray(item.notes) ? item.notes : [],
+          }))
+
+          setCatalogProducts(liveProducts)
+
+          const highestPrice = liveProducts.reduce(
+            (max, p) => Math.max(max, Number(p.price) || 0),
+            DEFAULT_MAX_PRICE
+          )
+          const roundedCeiling = Math.ceil(highestPrice / 5000) * 5000
+          setPriceCeiling(roundedCeiling)
+          setMaxPrice(roundedCeiling)
+        } else if (active) {
+          setCatalogProducts([])
+        }
+
+        if (catRes.ok) {
+          const catJson = await catRes.json().catch(() => null)
+          if (
+            active &&
+            catJson?.success &&
+            Array.isArray(catJson?.data?.categories)
+          ) {
+            const filteredCats = catJson.data.categories.filter(
+              (c) => c?.slug && c.slug !== 'uncategorized'
+            )
+            setCatalogCategories(filteredCats)
+          }
+        }
+      } catch {
+        if (active) {
+          setCatalogProducts([])
+          setCatalogCategories([])
+        }
+      } finally {
+        if (active) {
+          setLoadingCatalog(false)
+        }
+      }
+    }
+
+    loadStorefrontData()
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const scentFamilies = useMemo(() => {
+    const familySet = new Set(['All'])
+    catalogProducts.forEach((p) => {
+      if (p.scentFamily && String(p.scentFamily).trim()) {
+        familySet.add(String(p.scentFamily).trim())
+      }
+    })
+    return Array.from(familySet)
+  }, [catalogProducts])
 
   const scrollToCatalogTop = useCallback((behavior = 'smooth') => {
     const target = catalogTopRef.current
@@ -138,24 +238,27 @@ export default function Shop({
     setSearchParams(next, { replace: true })
   }
 
-  const updateSearch = (val) => {
-    setSearchQuery(val)
-    setCurrentPage(1)
+  const updateSearch = useCallback(
+    (val) => {
+      setSearchQuery(val)
+      setCurrentPage(1)
 
-    const next = new URLSearchParams(searchParams)
-    if (!val.trim()) {
-      next.delete('search')
-    } else {
-      next.set('search', val)
-    }
-    setSearchParams(next, { replace: true })
-  }
+      const next = new URLSearchParams(searchParams)
+      if (!val.trim()) {
+        next.delete('search')
+      } else {
+        next.set('search', val)
+      }
+      setSearchParams(next, { replace: true })
+    },
+    [searchParams, setSearchParams]
+  )
 
   const resetAllFilters = () => {
     setSelectedCategory('all')
     setSelectedFamily('All')
     setSelectedConcentration('All')
-    setMaxPrice(60000)
+    setMaxPrice(priceCeiling)
     setOnlyInStock(false)
     setSearchQuery('')
     setSortBy('featured')
@@ -168,14 +271,17 @@ export default function Shop({
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
 
-    const list = products.filter((item) => {
+    const list = catalogProducts.filter((item) => {
       if (selectedCategory && selectedCategory !== 'all') {
-        const matchesGender = item.category === selectedCategory
+        const normalizedSlug = selectedCategory.toLowerCase()
+        const matchesCategory =
+          item.category?.toLowerCase() === normalizedSlug
         const matchesFamilySlug = item.scentFamily
           ?.toLowerCase()
-          .includes(selectedCategory.toLowerCase())
+          .replace(/[^a-z0-9]+/g, '-')
+          .includes(normalizedSlug)
 
-        if (!matchesGender && !matchesFamilySlug) return false
+        if (!matchesCategory && !matchesFamilySlug) return false
       }
 
       if (selectedFamily !== 'All' && item.scentFamily !== selectedFamily) {
@@ -189,7 +295,7 @@ export default function Shop({
         return false
       }
 
-      if (item.price > maxPrice) return false
+      if (Number(item.price) > maxPrice) return false
       if (onlyInStock && item.inStock === false) return false
 
       if (q) {
@@ -221,9 +327,9 @@ export default function Shop({
         case 'newest':
           return Number(b.isNew) - Number(a.isNew) || b.id - a.id
         case 'price-asc':
-          return a.price - b.price
+          return (Number(a.price) || 0) - (Number(b.price) || 0)
         case 'price-desc':
-          return b.price - a.price
+          return (Number(b.price) || 0) - (Number(a.price) || 0)
         case 'rating':
           return (
             (b.rating || 0) - (a.rating || 0) ||
@@ -234,6 +340,7 @@ export default function Shop({
       }
     })
   }, [
+    catalogProducts,
     selectedCategory,
     selectedFamily,
     selectedConcentration,
@@ -256,19 +363,93 @@ export default function Shop({
     startIndex + ITEMS_PER_PAGE
   )
 
-  const activeFilterCount =
-    (selectedCategory !== 'all' ? 1 : 0) +
-    (selectedFamily !== 'All' ? 1 : 0) +
-    (selectedConcentration !== 'All' ? 1 : 0) +
-    (maxPrice < 60000 ? 1 : 0) +
-    (onlyInStock ? 1 : 0) +
-    (searchQuery.trim() ? 1 : 0)
-
   const currentCategoryLabel =
     selectedCategory === 'all'
       ? 'All Fragrances'
-      : categories.find((c) => c.slug === selectedCategory)?.name ||
-        'Curated Scents'
+      : catalogCategories.find((c) => c.slug === selectedCategory)?.name ||
+        selectedCategory
+
+  const trimmedSearch = searchQuery.trim()
+  const hasSearch = Boolean(trimmedSearch)
+
+  const activeFilters = useMemo(() => {
+    const chips = []
+
+    if (selectedCategory !== 'all') {
+      chips.push({
+        id: 'category',
+        group: 'Collection',
+        value: currentCategoryLabel,
+        onRemove: () => updateCategory('all'),
+        removeLabel: 'Remove collection filter',
+      })
+    }
+
+    if (selectedFamily !== 'All') {
+      chips.push({
+        id: 'family',
+        group: 'Scent Family',
+        value: selectedFamily,
+        onRemove: () => {
+          setSelectedFamily('All')
+          setCurrentPage(1)
+        },
+        removeLabel: 'Remove scent family filter',
+      })
+    }
+
+    if (selectedConcentration !== 'All') {
+      chips.push({
+        id: 'concentration',
+        group: 'Concentration',
+        value: selectedConcentration,
+        onRemove: () => {
+          setSelectedConcentration('All')
+          setCurrentPage(1)
+        },
+        removeLabel: 'Remove concentration filter',
+      })
+    }
+
+    if (maxPrice < priceCeiling) {
+      chips.push({
+        id: 'price',
+        group: 'Max Price',
+        value: formatPrice(maxPrice),
+        onRemove: () => {
+          setMaxPrice(priceCeiling)
+          setCurrentPage(1)
+        },
+        removeLabel: 'Reset maximum price filter',
+      })
+    }
+
+    if (onlyInStock) {
+      chips.push({
+        id: 'stock',
+        group: 'Availability',
+        value: 'In Stock',
+        onRemove: () => {
+          setOnlyInStock(false)
+          setCurrentPage(1)
+        },
+        removeLabel: 'Remove availability filter',
+      })
+    }
+
+    return chips
+  }, [
+    selectedCategory,
+    currentCategoryLabel,
+    selectedFamily,
+    selectedConcentration,
+    maxPrice,
+    priceCeiling,
+    onlyInStock,
+  ])
+
+  const activeFilterCount = activeFilters.length
+  const totalActiveCriteriaCount = activeFilterCount + (hasSearch ? 1 : 0)
 
   const goToPage = (page) => {
     const clamped = Math.max(1, Math.min(page, totalPages))
@@ -297,16 +478,19 @@ export default function Shop({
     return pages
   }, [totalPages, safePage])
 
+  const priceMin = Math.min(20000, priceCeiling)
+  const priceStep = priceCeiling > 100000 ? 5000 : 2500
+
   const FilterControls = () => (
     <div className="space-y-6">
       {/* Collection */}
       <div>
         <div className="mb-2.5 flex items-center justify-between">
-          <h3 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
+          <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
             Collection
           </h3>
-          <span className="text-[10px] text-[#A18454]">
-            {categories.length + 1} options
+          <span className="text-[10.5px] font-medium text-[#9A7A48] tabular-nums">
+            {catalogCategories.length + 1}
           </span>
         </div>
 
@@ -314,40 +498,42 @@ export default function Shop({
           <button
             type="button"
             onClick={() => updateCategory('all')}
-            className={`flex min-h-[40px] w-full items-center justify-between rounded-sm px-3 py-2 text-left text-[12px] transition-all ${
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-sm px-3 py-2 text-left text-[12.5px] transition-all ${
               selectedCategory === 'all'
-                ? 'bg-[#171512] font-medium text-[#E8D5B2]'
+                ? 'bg-[#171512] font-medium text-[#E8D5B2] shadow-xs'
                 : 'text-[#514A40] hover:bg-[#F0ECE4]'
             }`}
           >
             <span>All Fragrances</span>
-            <span className="text-[10px] tabular-nums opacity-75">
-              {products.length}
+            <span className="text-[11px] tabular-nums opacity-75">
+              {catalogProducts.length}
             </span>
           </button>
 
-          {categories.map((cat) => {
-            const count = products.filter(
+          {catalogCategories.map((cat) => {
+            const count = catalogProducts.filter(
               (p) =>
-                p.category === cat.slug ||
-                p.scentFamily?.toLowerCase().includes(cat.slug.toLowerCase())
+                p.category?.toLowerCase() === cat.slug?.toLowerCase() ||
+                p.scentFamily
+                  ?.toLowerCase()
+                  .includes(String(cat.slug || '').toLowerCase())
             ).length
 
             const active = selectedCategory === cat.slug
 
             return (
               <button
-                key={cat.id}
+                key={cat.id || cat.slug}
                 type="button"
                 onClick={() => updateCategory(cat.slug)}
-                className={`flex min-h-[40px] w-full items-center justify-between rounded-sm px-3 py-2 text-left text-[12px] transition-all ${
+                className={`flex min-h-[40px] w-full items-center justify-between rounded-sm px-3 py-2 text-left text-[12.5px] transition-all ${
                   active
-                    ? 'bg-[#171512] font-medium text-[#E8D5B2]'
+                    ? 'bg-[#171512] font-medium text-[#E8D5B2] shadow-xs'
                     : 'text-[#514A40] hover:bg-[#F0ECE4]'
                 }`}
               >
                 <span>{cat.name}</span>
-                <span className="text-[10px] tabular-nums opacity-75">
+                <span className="text-[11px] tabular-nums opacity-75">
                   {count}
                 </span>
               </button>
@@ -357,43 +543,45 @@ export default function Shop({
       </div>
 
       {/* Scent family */}
-      <div className="border-t border-[#E9E2D7] pt-5">
-        <h3 className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
-          Scent Family
-        </h3>
+      {scentFamilies.length > 1 && (
+        <div className="border-t border-[#E9E2D7] pt-5">
+          <h3 className="mb-2.5 text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
+            Scent Family
+          </h3>
 
-        <div className="flex flex-wrap gap-2">
-          {scentFamilies.map((family) => {
-            const active = selectedFamily === family
+          <div className="flex flex-wrap gap-2">
+            {scentFamilies.map((family) => {
+              const active = selectedFamily === family
 
-            return (
-              <button
-                key={family}
-                type="button"
-                onClick={() => {
-                  setSelectedFamily(family)
-                  setCurrentPage(1)
-                }}
-                className={`min-h-[34px] rounded-full border px-3 py-1.5 text-[10.5px] transition-all ${
-                  active
-                    ? 'border-[#171512] bg-[#171512] font-medium text-[#E8D5B2]'
-                    : 'border-[#E4DDD1] bg-[#FCFBF8] text-[#5C5347] hover:border-[#B18B50] hover:text-[#171512]'
-                }`}
-              >
-                {family}
-              </button>
-            )
-          })}
+              return (
+                <button
+                  key={family}
+                  type="button"
+                  onClick={() => {
+                    setSelectedFamily(family)
+                    setCurrentPage(1)
+                  }}
+                  className={`min-h-[34px] rounded-full border px-3 py-1.5 text-[11px] transition-all ${
+                    active
+                      ? 'border-[#171512] bg-[#171512] font-medium text-[#E8D5B2]'
+                      : 'border-[#E4DDD1] bg-[#FCFBF8] text-[#5C5347] hover:border-[#B18B50] hover:text-[#171512]'
+                  }`}
+                >
+                  {family}
+                </button>
+              )
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Concentration */}
       <div className="border-t border-[#E9E2D7] pt-5">
-        <h3 className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
+        <h3 className="mb-2.5 text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
           Concentration
         </h3>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {concentrations.map((item) => {
             const active = selectedConcentration === item
 
@@ -405,7 +593,7 @@ export default function Shop({
                   setSelectedConcentration(item)
                   setCurrentPage(1)
                 }}
-                className="flex min-h-[38px] w-full items-center gap-3 py-1 text-left text-[12px] text-[#514A40] transition-colors hover:text-[#A18454]"
+                className="flex min-h-[38px] w-full items-center gap-3 py-1 text-left text-[12.5px] text-[#514A40] transition-colors hover:text-[#171512]"
               >
                 <span
                   className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border transition-all ${
@@ -429,21 +617,21 @@ export default function Shop({
       {/* Price */}
       <div className="border-t border-[#E9E2D7] pt-5">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
+          <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
             Maximum Price
           </h3>
 
-          <span className="text-[11px] font-semibold tabular-nums text-[#A18454]">
+          <span className="rounded-sm bg-[#F3EDE2] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#8F703F]">
             {formatPrice(maxPrice)}
           </span>
         </div>
 
         <input
           type="range"
-          min={20000}
-          max={60000}
-          step={2500}
-          value={maxPrice}
+          min={priceMin}
+          max={priceCeiling}
+          step={priceStep}
+          value={Math.min(maxPrice, priceCeiling)}
           onChange={(e) => {
             setMaxPrice(Number(e.target.value))
             setCurrentPage(1)
@@ -452,9 +640,9 @@ export default function Shop({
           className="h-6 w-full cursor-pointer accent-[#171512]"
         />
 
-        <div className="mt-1 flex justify-between text-[10px] tabular-nums text-[#8A8174]">
-          <span>{formatPrice(20000)}</span>
-          <span>{formatPrice(60000)}</span>
+        <div className="mt-1 flex justify-between text-[10.5px] tabular-nums text-[#8A8174]">
+          <span>{formatPrice(priceMin)}</span>
+          <span>{formatPrice(priceCeiling)}</span>
         </div>
       </div>
 
@@ -466,7 +654,7 @@ export default function Shop({
             setOnlyInStock((prev) => !prev)
             setCurrentPage(1)
           }}
-          className="flex min-h-[40px] w-full items-center justify-between text-[12px] text-[#171512]"
+          className="flex min-h-[40px] w-full items-center justify-between text-[12.5px] text-[#171512]"
         >
           <span>Only show available scents</span>
 
@@ -484,14 +672,15 @@ export default function Shop({
         </button>
       </div>
 
-      {activeFilterCount > 0 && (
+      {totalActiveCriteriaCount > 0 && (
         <button
           type="button"
           onClick={resetAllFilters}
-          className="flex min-h-[42px] w-full items-center justify-center gap-2 border border-[#DCD4C8] bg-[#FCFBF8] py-2.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#514A40] transition-all hover:border-[#171512] hover:bg-[#171512] hover:text-[#E8D5B2]"
+          style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+          className="flex min-h-[42px] w-full items-center justify-center gap-2 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-opacity hover:opacity-90"
         >
           <RotateCcw size={13} />
-          Reset All Filters
+          <span>Reset All ({totalActiveCriteriaCount})</span>
         </button>
       )}
     </div>
@@ -500,46 +689,47 @@ export default function Shop({
   return (
     <main
       ref={catalogTopRef}
-      className="min-h-screen overflow-x-clip bg-[#F8F6F1] text-[#171512]"
+      className="min-h-screen overflow-x-clip bg-[#F8F6F1] font-sans text-[#171512] antialiased"
     >
       {/* Compact Editorial Shop Header */}
-      <section className="relative overflow-hidden border-b border-[#E9E2D7]">
-        <div className="pointer-events-none absolute -right-20 -top-28 h-72 w-72 rounded-full border border-[#C5A46D]/15" />
+      <section className="relative overflow-hidden border-b border-[#E9E2D7] bg-[#FCFBF8]">
+        <div className="pointer-events-none absolute -right-24 -top-28 h-80 w-80 rounded-full border border-[#C5A46D]/20" />
+        <div className="pointer-events-none absolute left-1/3 top-0 h-56 w-56 -translate-y-1/2 rounded-full bg-[#C5A46D]/[0.06] blur-2xl" />
 
-        <div className="relative mx-auto max-w-[1440px] px-4 pb-6 pt-6 sm:px-8 sm:pb-11 sm:pt-12 lg:px-14">
+        <div className="relative mx-auto max-w-[1440px] px-4 pb-6 pt-6 sm:px-8 sm:pb-10 sm:pt-11 lg:px-14">
           <div className="mb-3.5 flex items-center justify-between gap-3 sm:mb-5">
             <nav
               aria-label="Breadcrumb"
-              className="flex items-center gap-2 text-[10px] uppercase tracking-[0.17em] text-[#81786D]"
+              className="flex items-center gap-2 text-[10.5px] font-medium uppercase tracking-[0.16em] text-[#7D7468]"
             >
-              <Link to="/" className="transition-colors hover:text-[#A18454]">
+              <Link to="/" className="transition-colors hover:text-[#9A7A48]">
                 Home
               </Link>
-              <span className="text-[#C5A46D]">/</span>
-              <span className="font-medium text-[#A18454]">Shop</span>
+              <span className="text-[#B18B50]">/</span>
+              <span className="font-semibold text-[#9A7A48]">Shop</span>
             </nav>
 
-            <div className="flex items-center gap-1.5 text-[9px] uppercase tracking-[0.18em] text-[#A18454] sm:tracking-[0.2em]">
+            <div className="flex items-center gap-1.5 rounded-full border border-[#E6DEC8] bg-[#F5F0E6] px-3 py-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[#8F703F]">
               <Sparkles size={11} />
               <span>Fragrance Wardrobe</span>
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between md:gap-5">
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between md:gap-6">
             <div>
-              <p className="mb-1.5 text-[9px] uppercase tracking-[0.26em] text-[#A18454] sm:mb-3 sm:tracking-[0.3em]">
+              <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.24em] text-[#9A7A48] sm:mb-2.5">
                 Discover something unforgettable
               </p>
 
-              <h1 className="font-serif text-[32px] font-normal leading-[1.08] tracking-[-0.03em] sm:text-[46px] lg:text-[54px]">
+              <h1 className="font-serif text-[34px] font-normal leading-[1.06] tracking-[-0.025em] text-[#171512] sm:text-[46px] lg:text-[54px]">
                 {currentCategoryLabel}
-                <span className="ml-1.5 italic text-[#B18B50]">.</span>
+                <span className="ml-1 italic text-[#B18B50]">.</span>
               </h1>
             </div>
 
-            <p className="max-w-[430px] text-[12px] leading-[1.75] text-[#756C60] sm:text-[13px] sm:leading-[1.9]">
+            <p className="max-w-[430px] text-[13px] leading-relaxed text-[#6E665B] sm:text-[13.5px]">
               Rich oud, warm woods, luminous florals, and crisp citrus—curated
-              to match your everyday presence.
+              for everyday wear at fair prices with swift delivery.
             </p>
           </div>
         </div>
@@ -554,15 +744,16 @@ export default function Shop({
               <Search
                 size={15}
                 strokeWidth={1.7}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#A18454] transition-colors group-focus-within:text-[#171512] sm:left-3.5"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7A48] transition-colors group-focus-within:text-[#171512] sm:left-3.5"
               />
 
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => updateSearch(e.target.value)}
-                placeholder="Search scents, notes..."
-                className="h-10 w-full border border-[#E4DDD1] bg-[#FCFBF8] pl-9 pr-8 text-[16px] text-[#171512] outline-none transition-all placeholder:text-[#9A9185] focus:border-[#B18B50] focus:bg-white sm:h-11 sm:pl-10 sm:pr-9 sm:text-[13px]"
+                placeholder="Search scents, notes, or moods..."
+                aria-label="Search scents or notes"
+                className="h-10 w-full border border-[#E4DDD1] bg-[#FCFBF8] pl-9 pr-8 text-[16px] text-[#171512] outline-none transition-all placeholder:text-[#968D80] focus:border-[#B18B50] focus:bg-white sm:h-11 sm:pl-10 sm:pr-9 sm:text-[13px]"
               />
 
               {searchQuery && (
@@ -581,13 +772,14 @@ export default function Shop({
             <button
               type="button"
               onClick={() => setMobileFilterOpen(true)}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 border border-[#171512] bg-[#171512] px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#E8D5B2] transition-all active:scale-[0.98] hover:bg-[#B18B50] hover:text-[#171512] sm:h-11 sm:gap-2 sm:px-3.5 lg:hidden"
+              style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 border border-[#171512] px-3 text-[10.5px] font-semibold uppercase tracking-[0.14em] transition-all active:scale-[0.98] hover:opacity-90 sm:h-11 sm:gap-2 sm:px-3.5 lg:hidden"
             >
               <SlidersHorizontal size={13.5} />
               <span>Filters</span>
-              {activeFilterCount > 0 && (
-                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#C5A46D] px-1 text-[9.5px] font-bold text-[#171512] tabular-nums">
-                  {activeFilterCount}
+              {totalActiveCriteriaCount > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#C5A46D] px-1 text-[10px] font-bold text-[#171512] tabular-nums">
+                  {totalActiveCriteriaCount}
                 </span>
               )}
             </button>
@@ -601,7 +793,7 @@ export default function Shop({
                   setCurrentPage(1)
                 }}
                 aria-label="Sort fragrances"
-                className="h-10 max-w-[106px] appearance-none border border-[#E4DDD1] bg-[#FCFBF8] pl-2.5 pr-7 text-[11px] font-medium text-[#171512] outline-none transition-colors hover:border-[#B18B50] focus:border-[#B18B50] sm:h-11 sm:max-w-none sm:pl-4 sm:pr-8 sm:text-[12px]"
+                className="h-10 max-w-[116px] appearance-none border border-[#E4DDD1] bg-[#FCFBF8] pl-2.5 pr-7 text-[11.5px] font-medium text-[#171512] outline-none transition-colors hover:border-[#B18B50] focus:border-[#B18B50] sm:h-11 sm:max-w-none sm:pl-4 sm:pr-8 sm:text-[12.5px]"
               >
                 {sortOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -622,7 +814,7 @@ export default function Shop({
             <button
               type="button"
               onClick={() => updateCategory('all')}
-              className={`shrink-0 rounded-sm border px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] transition-colors ${
+              className={`shrink-0 rounded-sm border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors ${
                 selectedCategory === 'all'
                   ? 'border-[#B18B50] bg-[#EFE8DC] text-[#171512]'
                   : 'border-[#E6DED2] bg-[#FCFBF8] text-[#6F665B]'
@@ -630,14 +822,14 @@ export default function Shop({
             >
               All
             </button>
-            {categories.map((cat) => {
+            {catalogCategories.map((cat) => {
               const active = selectedCategory === cat.slug
               return (
                 <button
-                  key={cat.id}
+                  key={cat.id || cat.slug}
                   type="button"
                   onClick={() => updateCategory(cat.slug)}
-                  className={`shrink-0 rounded-sm border px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] transition-colors ${
+                  className={`shrink-0 rounded-sm border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors ${
                     active
                       ? 'border-[#B18B50] bg-[#EFE8DC] text-[#171512]'
                       : 'border-[#E6DED2] bg-[#FCFBF8] text-[#6F665B]'
@@ -650,69 +842,84 @@ export default function Shop({
           </div>
 
           {/* Scent Family Quick Chips */}
-          <div className="flex items-center justify-between gap-3">
-            <div
-              role="tablist"
-              aria-label="Scent families"
-              className="flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {scentFamilies.map((family) => {
-                const active = selectedFamily === family
-
-                return (
-                  <button
-                    key={family}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setSelectedFamily(family)
-                      setCurrentPage(1)
-                    }}
-                    className={`min-h-[30px] shrink-0 rounded-full border px-3 py-1 text-[10px] tracking-[0.07em] transition-all ${
-                      active
-                        ? 'border-[#171512] bg-[#171512] font-medium text-[#E8D5B2]'
-                        : 'border-transparent text-[#655D52] hover:border-[#E4DDD1] hover:bg-white hover:text-[#171512]'
-                    }`}
-                  >
-                    {family}
-                  </button>
-                )
-              })}
-            </div>
-
-            {activeFilterCount > 0 && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="hidden shrink-0 items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#A18454] transition-colors hover:text-[#171512] sm:inline-flex"
+          {scentFamilies.length > 1 && (
+            <div className="flex items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="Scent families"
+                className="flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <RotateCcw size={12} />
-                Reset
-              </button>
-            )}
-          </div>
+                {scentFamilies.map((family) => {
+                  const active = selectedFamily === family
+
+                  return (
+                    <button
+                      key={family}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setSelectedFamily(family)
+                        setCurrentPage(1)
+                      }}
+                      className={`relative min-h-[32px] shrink-0 rounded-full border px-3.5 py-1 text-[11px] tracking-[0.04em] transition-colors ${
+                        active
+                          ? 'border-[#171512] font-medium text-[#E8D5B2]'
+                          : 'border-transparent text-[#5E564B] hover:border-[#E4DDD1] hover:bg-white hover:text-[#171512]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="activeShopFamilyPill"
+                          transition={{
+                            type: 'spring',
+                            stiffness: 440,
+                            damping: 34,
+                          }}
+                          className="absolute inset-0 rounded-full bg-[#171512]"
+                        />
+                      )}
+                      <span className="relative z-10">{family}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {totalActiveCriteriaCount > 0 && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="hidden shrink-0 items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#9A7A48] transition-colors hover:text-[#171512] sm:inline-flex"
+                >
+                  <RotateCcw size={12} />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Main Catalog Container */}
       <div className="mx-auto max-w-[1440px] px-3.5 py-5 sm:px-8 sm:py-10 lg:px-14">
         <div className="flex items-start gap-9">
-          {/* Desktop Sidebar */}
+          {/* Desktop Sticky & Scrollable Sidebar */}
           <aside
             aria-label="Filter fragrances"
-            className="sticky top-[205px] hidden w-[245px] shrink-0 border border-[#E8E1D6] bg-[#FCFBF8] p-5 lg:block"
+            className="sticky top-[208px] hidden max-h-[calc(100vh-14rem)] w-[252px] shrink-0 overflow-y-auto overscroll-contain border border-[#E8E1D6] bg-[#FCFBF8] p-5 shadow-[0_10px_28px_rgba(23,21,18,0.025)] [scrollbar-width:thin] lg:block"
           >
             <div className="mb-6 flex items-center justify-between border-b border-[#E8E1D6] pb-4">
               <div>
-                <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
+                <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#171512]">
                   Refine Selection
                 </h2>
-                <p className="mt-1 text-[10px] text-[#8A8174]">
+                <p className="mt-1 text-[11px] text-[#7D7468]">
                   Find your signature scent
                 </p>
               </div>
-              <SlidersHorizontal size={15} className="text-[#A18454]" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E6DEC8] bg-[#F5F0E6] text-[#9A7A48]">
+                <SlidersHorizontal size={14} />
+              </span>
             </div>
 
             <FilterControls />
@@ -720,136 +927,173 @@ export default function Shop({
 
           {/* Products Column */}
           <div className="min-w-0 flex-1">
-            {/* Results Bar & Active Filter Chips */}
-            <div className="mb-4 flex flex-col gap-2.5 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11.5px] text-[#756C60] sm:text-[12px]">
-                  {filteredProducts.length === 0 ? (
-                    'No fragrances found'
-                  ) : (
-                    <>
-                      Showing{' '}
-                      <span className="font-semibold text-[#171512] tabular-nums">
-                        {startIndex + 1}–
-                        {Math.min(
-                          startIndex + ITEMS_PER_PAGE,
-                          filteredProducts.length
-                        )}
-                      </span>{' '}
-                      of{' '}
-                      <span className="font-semibold text-[#171512] tabular-nums">
-                        {filteredProducts.length}
-                      </span>{' '}
-                      scents
-                    </>
-                  )}
-                </p>
-
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetAllFilters}
-                    className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A18454] sm:hidden"
-                  >
-                    <RotateCcw size={11} />
-                    Clear ({activeFilterCount})
-                  </button>
+            {/* Results Count Summary */}
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[12px] text-[#6E665B]">
+                {loadingCatalog ? (
+                  <span className="font-medium text-[#171512]">
+                    Loading fragrances...
+                  </span>
+                ) : filteredProducts.length === 0 ? (
+                  <span className="font-medium text-[#171512]">
+                    No fragrances match your current selection
+                  </span>
+                ) : (
+                  <>
+                    Showing{' '}
+                    <span className="font-semibold text-[#171512] tabular-nums">
+                      {startIndex + 1}–
+                      {Math.min(
+                        startIndex + ITEMS_PER_PAGE,
+                        filteredProducts.length
+                      )}
+                    </span>{' '}
+                    of{' '}
+                    <span className="font-semibold text-[#171512] tabular-nums">
+                      {filteredProducts.length}
+                    </span>{' '}
+                    {filteredProducts.length === 1 ? 'fragrance' : 'fragrances'}
+                  </>
                 )}
-              </div>
+              </p>
 
-              {activeFilterCount > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  {selectedCategory !== 'all' && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5DDD0] bg-[#FCFBF8] px-2.5 py-1 text-[10px] text-[#514A40]">
-                      {currentCategoryLabel}
-                      <button
-                        type="button"
-                        onClick={() => updateCategory('all')}
-                        aria-label="Remove category filter"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-
-                  {selectedFamily !== 'All' && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5DDD0] bg-[#FCFBF8] px-2.5 py-1 text-[10px] text-[#514A40]">
-                      {selectedFamily}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedFamily('All')
-                          setCurrentPage(1)
-                        }}
-                        aria-label="Remove scent family filter"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-
-                  {selectedConcentration !== 'All' && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5DDD0] bg-[#FCFBF8] px-2.5 py-1 text-[10px] text-[#514A40]">
-                      {selectedConcentration}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedConcentration('All')
-                          setCurrentPage(1)
-                        }}
-                        aria-label="Remove concentration filter"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-
-                  {maxPrice < 60000 && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5DDD0] bg-[#FCFBF8] px-2.5 py-1 text-[10px] text-[#514A40]">
-                      Up to {formatPrice(maxPrice)}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMaxPrice(60000)
-                          setCurrentPage(1)
-                        }}
-                        aria-label="Reset maximum price"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-
-                  {onlyInStock && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5DDD0] bg-[#FCFBF8] px-2.5 py-1 text-[10px] text-[#514A40]">
-                      In Stock
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOnlyInStock(false)
-                          setCurrentPage(1)
-                        }}
-                        aria-label="Remove in-stock filter"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-                </div>
-              )}
+              <p className="hidden text-[11px] text-[#8A8174] sm:block">
+                Sorted by{' '}
+                <span className="font-medium text-[#514A40]">
+                  {sortOptions.find((s) => s.value === sortBy)?.label ||
+                    'Featured'}
+                </span>
+              </p>
             </div>
+
+            {/* Banner Showing Active Filters & Always Displaying Search */}
+            <AnimatePresence initial={false}>
+              {(activeFilterCount > 0 || hasSearch) && (
+                <motion.div
+                  key="active-filters-banner"
+                  initial={
+                    prefersReducedMotion
+                      ? false
+                      : { opacity: 0, y: -8, scale: 0.99 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={
+                    prefersReducedMotion
+                      ? undefined
+                      : { opacity: 0, y: -6, scale: 0.99 }
+                  }
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  role="region"
+                  aria-label="Active filters and search"
+                  className="relative mb-6 overflow-hidden border border-[#E2D6C1] bg-gradient-to-r from-[#FCFBF8] via-[#FAF6EE] to-[#FCFBF8] p-3.5 shadow-[0_10px_26px_rgba(23,21,18,0.035)] sm:p-4"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-y-0 left-0 w-1 bg-[#B18B50]"
+                  />
+
+                  <div className="flex flex-col gap-3 pl-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="mr-1 inline-flex items-center gap-2 border-r border-[#E4DDD1] pr-3">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#171512] text-[#E8D5B2]">
+                          <Filter size={11} />
+                        </span>
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#171512]">
+                          Active Selection
+                        </span>
+                        <span className="rounded-full bg-[#EFE5D2] px-2 py-0.5 text-[10px] font-bold text-[#8A6A38] tabular-nums">
+                          {totalActiveCriteriaCount}
+                        </span>
+                      </div>
+
+                      <span
+                        className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-full border py-1 pl-3 pr-1.5 text-[11px] shadow-[0_2px_8px_rgba(23,21,18,0.03)] transition-colors ${
+                          hasSearch
+                            ? 'border-[#C5A46D] bg-[#FBF7EE] text-[#171512]'
+                            : 'border-[#E6DEC8] bg-[#F5F0E6]/80 text-[#7D7468]'
+                        }`}
+                      >
+                        <Search size={11} className="text-[#9A7A48]" />
+                        <span className="text-[10px] font-medium text-[#7D7468]">
+                          Search:
+                        </span>
+                        <span className="font-semibold text-[#171512]">
+                          {hasSearch ? `“${trimmedSearch}”` : 'All scents'}
+                        </span>
+                        {hasSearch && (
+                          <button
+                            type="button"
+                            onClick={() => updateSearch('')}
+                            aria-label="Clear search query filter"
+                            className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#EFE5D2] text-[#514A40] transition-colors hover:bg-[#171512] hover:text-[#E8D5B2]"
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </span>
+
+                      <AnimatePresence mode="popLayout">
+                        {activeFilters.map((chip) => (
+                          <motion.span
+                            key={chip.id}
+                            layout
+                            initial={
+                              prefersReducedMotion
+                                ? false
+                                : { opacity: 0, scale: 0.92 }
+                            }
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={
+                              prefersReducedMotion
+                                ? undefined
+                                : { opacity: 0, scale: 0.9 }
+                            }
+                            transition={{ duration: 0.16 }}
+                            className="group inline-flex min-h-[30px] items-center gap-1.5 rounded-full border border-[#DDD1BC] bg-white py-1 pl-3 pr-1.5 text-[11px] text-[#171512] shadow-[0_2px_8px_rgba(23,21,18,0.03)] transition-colors hover:border-[#B18B50]"
+                          >
+                            <span className="text-[10px] font-medium text-[#8A7D6B]">
+                              {chip.group}:
+                            </span>
+                            <span className="font-semibold text-[#171512]">
+                              {chip.value}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={chip.onRemove}
+                              aria-label={chip.removeLabel}
+                              className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#F5F0E6] text-[#514A40] transition-colors hover:bg-[#171512] hover:text-[#E8D5B2]"
+                            >
+                              <X size={11} />
+                            </button>
+                          </motion.span>
+                        ))}
+                      </AnimatePresence>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="inline-flex min-h-[32px] shrink-0 items-center justify-center gap-1.5 self-start rounded-sm border border-[#D8CBB4] bg-[#F5F0E6] px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#514A40] transition-all hover:border-[#171512] hover:bg-[#171512] hover:text-[#E8D5B2] sm:self-center"
+                    >
+                      <RotateCcw size={11} />
+                      <span>Clear All</span>
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Empty State */}
             {filteredProducts.length === 0 ? (
               <motion.div
-                initial={{ opacity: 0, y: 12 }}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="border border-[#E8E1D6] bg-[#FCFBF8] px-5 py-14 text-center sm:px-6 sm:py-20"
               >
-                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#F0ECE4]">
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[#E6DEC8] bg-[#F5F0E6]">
                   <Sparkles
                     size={22}
-                    className="text-[#A18454]"
+                    className="text-[#9A7A48]"
                     strokeWidth={1.5}
                   />
                 </div>
@@ -858,7 +1102,7 @@ export default function Shop({
                   Nothing found this time.
                 </h2>
 
-                <p className="mx-auto mt-2.5 max-w-[340px] text-[12px] leading-relaxed text-[#756C60]">
+                <p className="mx-auto mt-2.5 max-w-[350px] text-[13px] leading-relaxed text-[#6E665B]">
                   Try another fragrance name or clear a few filters to explore
                   more scents.
                 </p>
@@ -866,27 +1110,32 @@ export default function Shop({
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="mt-6 inline-flex min-h-[44px] items-center gap-2 bg-[#171512] px-6 py-3 text-[10px] font-semibold uppercase tracking-[0.17em] text-[#E8D5B2] transition-colors hover:bg-[#B18B50] hover:text-[#171512]"
+                  style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+                  className="mt-6 inline-flex min-h-[44px] items-center gap-2 px-6 py-3 text-[10.5px] font-semibold uppercase tracking-[0.17em] transition-opacity hover:opacity-90"
                 >
                   <RotateCcw size={13} />
-                  Reset Filters
+                  <span>Reset Filters</span>
                 </button>
               </motion.div>
             ) : (
               <>
                 {/* Product Grid */}
                 <motion.div
-                  layout
+                  layout={!prefersReducedMotion}
                   className="grid grid-cols-2 gap-x-3 gap-y-7 sm:gap-x-6 sm:gap-y-11 md:grid-cols-3"
                 >
                   <AnimatePresence mode="popLayout">
                     {paginatedProducts.map((product, index) => (
                       <motion.div
                         key={product.id}
-                        layout
-                        initial={{ opacity: 0, y: 14 }}
+                        layout={!prefersReducedMotion}
+                        initial={
+                          prefersReducedMotion ? false : { opacity: 0, y: 14 }
+                        }
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 10 }}
+                        exit={
+                          prefersReducedMotion ? undefined : { opacity: 0, y: 10 }
+                        }
                         transition={{
                           duration: 0.3,
                           delay: index < 8 ? index * 0.03 : 0,
@@ -909,7 +1158,7 @@ export default function Shop({
                     aria-label="Catalog pagination"
                     className="mt-11 flex flex-col items-center justify-between gap-4 border-t border-[#E8E1D6] pt-6 sm:mt-14 sm:flex-row sm:gap-5 sm:pt-8"
                   >
-                    <p className="text-[11px] text-[#756C60] tabular-nums">
+                    <p className="text-[11.5px] text-[#6E665B] tabular-nums">
                       Page{' '}
                       <span className="font-semibold text-[#171512]">
                         {safePage}
@@ -926,7 +1175,7 @@ export default function Shop({
                         onClick={() => goToPage(safePage - 1)}
                         disabled={safePage === 1}
                         aria-label="Previous page"
-                        className="inline-flex h-9 items-center gap-1 border border-[#E2DACB] bg-[#FCFBF8] px-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] transition-all hover:border-[#171512] disabled:pointer-events-none disabled:opacity-35 sm:h-10 sm:px-3"
+                        className="inline-flex h-9 items-center gap-1 border border-[#E2DACB] bg-[#FCFBF8] px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] transition-all hover:border-[#171512] disabled:pointer-events-none disabled:opacity-35 sm:h-10 sm:px-3"
                       >
                         <ChevronLeft size={14} />
                         <span>Prev</span>
@@ -950,9 +1199,14 @@ export default function Shop({
                               aria-current={
                                 safePage === page ? 'page' : undefined
                               }
-                              className={`h-9 min-w-9 border px-2.5 text-[11px] font-medium tabular-nums transition-all sm:h-10 sm:min-w-10 sm:px-3 ${
+                              style={
                                 safePage === page
-                                  ? 'border-[#171512] bg-[#171512] text-[#E8D5B2]'
+                                  ? { backgroundColor: '#171512', color: '#E8D5B2' }
+                                  : undefined
+                              }
+                              className={`h-9 min-w-9 border px-2.5 text-[11.5px] font-medium tabular-nums transition-all sm:h-10 sm:min-w-10 sm:px-3 ${
+                                safePage === page
+                                  ? 'border-[#171512]'
                                   : 'border-[#E2DACB] bg-[#FCFBF8] text-[#514A40] hover:border-[#171512]'
                               }`}
                             >
@@ -967,7 +1221,7 @@ export default function Shop({
                         onClick={() => goToPage(safePage + 1)}
                         disabled={safePage === totalPages}
                         aria-label="Next page"
-                        className="inline-flex h-9 items-center gap-1 border border-[#E2DACB] bg-[#FCFBF8] px-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] transition-all hover:border-[#171512] disabled:pointer-events-none disabled:opacity-35 sm:h-10 sm:px-3"
+                        className="inline-flex h-9 items-center gap-1 border border-[#E2DACB] bg-[#FCFBF8] px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] transition-all hover:border-[#171512] disabled:pointer-events-none disabled:opacity-35 sm:h-10 sm:px-3"
                       >
                         <span>Next</span>
                         <ChevronRight size={14} />
@@ -986,9 +1240,9 @@ export default function Shop({
         {mobileFilterOpen && (
           <>
             <motion.div
-              initial={{ opacity: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
               onClick={() => setMobileFilterOpen(false)}
               className="fixed inset-0 z-[60] bg-[#11100E]/55 backdrop-blur-[2px] lg:hidden"
             />
@@ -997,9 +1251,9 @@ export default function Shop({
               role="dialog"
               aria-modal="true"
               aria-label="Filter fragrances"
-              initial={{ x: '100%' }}
+              initial={prefersReducedMotion ? false : { x: '100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              exit={prefersReducedMotion ? undefined : { x: '100%' }}
               transition={{
                 type: 'spring',
                 damping: 30,
@@ -1010,13 +1264,13 @@ export default function Shop({
               {/* Drawer Header */}
               <div className="flex items-center justify-between border-b border-[#E8E1D6] bg-[#FCFBF8] px-5 py-4">
                 <div>
-                  <p className="mb-0.5 text-[9px] uppercase tracking-[0.2em] text-[#A18454]">
+                  <p className="mb-0.5 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#9A7A48]">
                     Personalise your selection
                   </p>
                   <h2 className="font-serif text-2xl text-[#171512]">
                     Filter Scents
                   </h2>
-                  <p className="mt-0.5 text-[11px] text-[#756C60] tabular-nums">
+                  <p className="mt-0.5 text-[11.5px] text-[#6E665B] tabular-nums">
                     {filteredProducts.length} matching fragrances
                   </p>
                 </div>
@@ -1044,9 +1298,10 @@ export default function Shop({
                     setMobileFilterOpen(false)
                     scrollToCatalogTop('smooth')
                   }}
-                  className="flex min-h-[48px] w-full items-center justify-center bg-[#171512] text-[10px] font-semibold uppercase tracking-[0.2em] text-[#E8D5B2] transition-colors hover:bg-[#B18B50] hover:text-[#171512]"
+                  style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+                  className="flex min-h-[48px] w-full items-center justify-center text-[10.5px] font-semibold uppercase tracking-[0.2em] transition-opacity hover:opacity-90"
                 >
-                  Show {filteredProducts.length} Results
+                  <span>Show {filteredProducts.length} Results</span>
                 </button>
               </div>
             </motion.aside>
@@ -1059,13 +1314,20 @@ export default function Shop({
         {showBackToTop && (
           <motion.button
             type="button"
-            initial={{ opacity: 0, y: 12, scale: 0.9 }}
+            initial={
+              prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.9 }
+            }
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.9 }}
+            exit={
+              prefersReducedMotion
+                ? undefined
+                : { opacity: 0, y: 12, scale: 0.9 }
+            }
             transition={{ duration: 0.2 }}
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label="Back to top"
-            className="fixed bottom-5 right-4 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-[#C5A46D]/50 bg-[#171512] text-[#E8D5B2] shadow-lg transition-colors hover:bg-[#C5A46D] hover:text-[#171512] sm:bottom-6 sm:right-6 sm:h-11 sm:w-11"
+            style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+            className="fixed bottom-5 right-4 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-[#C5A46D]/50 shadow-lg transition-transform hover:-translate-y-0.5 sm:bottom-6 sm:right-6 sm:h-11 sm:w-11"
           >
             <ArrowUp size={16} />
           </motion.button>

@@ -3,6 +3,9 @@ import React from 'react'
 import { Helmet } from 'react-helmet-async'
 import Banner from '../components/Banner'
 import Categories from '../components/Categories'
+import RandomPerfumes from '../components/RandomPerfumes'
+import PopularBrandsCarousel from '../components/PopularBrandsCarousel'
+import TopSellers from '../components/TopSellers'
 
 const Home = () => {
   return (
@@ -19,6 +22,9 @@ const Home = () => {
         {/* Hero Banner */}
         <Banner />
         <Categories/>
+        <TopSellers/>
+        <PopularBrandsCarousel/>
+        <RandomPerfumes/>
 
         {/* More homepage sections will go here */}
       </main>

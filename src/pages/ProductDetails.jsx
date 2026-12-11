@@ -1,4 +1,3 @@
-
 import { useState, useMemo, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Helmet } from 'react-helmet-async'
@@ -23,24 +22,72 @@ import {
   Clock,
   Wind,
 } from 'lucide-react'
+import { toast } from 'sonner'
 
-import { products, formatPrice } from '../data/mockData'
 import ProductCard from '../components/ProductCard'
 import useCartStore from '../store/cartstore'
+import useWishlistStore from '../store/wishliststore'
 
+const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const WHATSAPP_NUMBER = ''
 
-export default function ProductDetails({
-  onToggleWishlist,
-  wishlistIds = [],
-}) {
+const formatPrice = (amount) =>
+  new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency: 'NGN',
+    maximumFractionDigits: 0,
+  }).format(Number(amount) || 0)
+
+export default function ProductDetails() {
   const { id } = useParams()
 
   const addToCart = useCartStore((state) => state.addToCart)
+  const wishlistItems = useWishlistStore((state) => state.items)
+  const toggleWishlist = useWishlistStore((state) => state.toggleWishlist)
+
+  const [catalog, setCatalog] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let active = true
+
+    const loadCatalog = async () => {
+      setLoading(true)
+      try {
+        const res = await fetch(`${API_BASE}/products`, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+        })
+        const json = await res.json().catch(() => null)
+        if (
+          active &&
+          res.ok &&
+          json?.success &&
+          Array.isArray(json?.data?.products)
+        ) {
+          setCatalog(json.data.products)
+        }
+      } catch {
+        if (active) setCatalog([])
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    loadCatalog()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const wishlistIds = useMemo(
+    () => wishlistItems.map((item) => item.id),
+    [wishlistItems]
+  )
 
   const product = useMemo(
-    () => products.find((item) => String(item.id) === String(id)),
-    [id]
+    () => catalog.find((item) => String(item.id) === String(id)),
+    [catalog, id]
   )
 
   const variants = useMemo(() => {
@@ -54,8 +101,8 @@ export default function ProductDetails({
       {
         id: 'default',
         label: product.size || 'Standard Bottle',
-        price: product.price,
-        oldPrice: product.oldPrice,
+        price: Number(product.price) || 0,
+        oldPrice: product.oldPrice ? Number(product.oldPrice) : 0,
         inStock: product.inStock !== false,
       },
     ]
@@ -69,7 +116,6 @@ export default function ProductDetails({
   const [copied, setCopied] = useState(false)
   const [openAccordion, setOpenAccordion] = useState('story')
 
-  // Reset local state when navigating between products
   useEffect(() => {
     setSelectedVariantIdx(0)
     setQuantity(1)
@@ -80,8 +126,8 @@ export default function ProductDetails({
 
   const activeVariant = variants[selectedVariantIdx] || variants[0]
 
-  const unitPrice = activeVariant?.price ?? product?.price ?? 0
-  const comparePrice = activeVariant?.oldPrice ?? product?.oldPrice ?? 0
+  const unitPrice = Number(activeVariant?.price ?? product?.price ?? 0)
+  const comparePrice = Number(activeVariant?.oldPrice ?? product?.oldPrice ?? 0)
 
   const inStock =
     product?.inStock !== false && activeVariant?.inStock !== false
@@ -97,21 +143,34 @@ export default function ProductDetails({
   }, [product])
 
   const isWishlisted = product
-    ? wishlistIds.includes(product.id)
+    ? wishlistItems.some((item) => String(item.id) === String(product.id))
     : false
+
+  const handleToggleWishlist = (targetProduct = product) => {
+    if (!targetProduct) return
+    const alreadySaved = wishlistItems.some(
+      (item) => String(item.id) === String(targetProduct.id)
+    )
+    toggleWishlist(targetProduct)
+    if (alreadySaved) {
+      toast.info(`${targetProduct.name} removed from wishlist.`)
+    } else {
+      toast.success(`${targetProduct.name} saved to wishlist.`)
+    }
+  }
 
   const relatedProducts = useMemo(() => {
     if (!product) return []
 
-    return products
+    return catalog
       .filter(
         (item) =>
-          item.id !== product.id &&
+          String(item.id) !== String(product.id) &&
           (item.scentFamily === product.scentFamily ||
             item.category === product.category)
       )
       .slice(0, 4)
-  }, [product])
+  }, [catalog, product])
 
   const hasPyramidNotes = Boolean(
     product?.topNotes?.length ||
@@ -121,21 +180,14 @@ export default function ProductDetails({
 
   const handlePrevImage = () => {
     setIsZoomed(false)
-
-    setActiveImage((prev) =>
-      prev === 0 ? images.length - 1 : prev - 1
-    )
+    setActiveImage((prev) => (prev === 0 ? images.length - 1 : prev - 1))
   }
 
   const handleNextImage = () => {
     setIsZoomed(false)
-
-    setActiveImage((prev) =>
-      prev === images.length - 1 ? 0 : prev + 1
-    )
+    setActiveImage((prev) => (prev === images.length - 1 ? 0 : prev + 1))
   }
 
-  // Add selected product variant and quantity to Zustand cart
   const handleAddToCart = () => {
     if (!product || !inStock || added) return
 
@@ -148,20 +200,18 @@ export default function ProductDetails({
     }
 
     addToCart(itemToAdd, quantity)
-
     setAdded(true)
+    toast.success(`${product.name} added to shopping bag.`)
 
     setTimeout(() => {
       setAdded(false)
     }, 1800)
   }
 
-  // WhatsApp ordering
   const handleWhatsAppOrder = () => {
     if (!product || !inStock) return
 
-    const sizeLabel =
-      activeVariant?.label || product.size || 'Standard'
+    const sizeLabel = activeVariant?.label || product.size || 'Standard'
 
     const message = encodeURIComponent(
       `Hello Fay'sParfique! I'd love to order:\n\n` +
@@ -183,7 +233,6 @@ export default function ProductDetails({
     )
   }
 
-  // Share product
   const handleShare = async () => {
     const shareUrl = window.location.href
 
@@ -196,18 +245,15 @@ export default function ProductDetails({
             `Discover ${product.name} at Fay'sParfique`,
           url: shareUrl,
         })
-
         return
       }
     } catch {
-      // Fall back to clipboard if sharing is cancelled or unavailable
+      // Fallback to clipboard
     }
 
     try {
       await navigator.clipboard.writeText(shareUrl)
-
       setCopied(true)
-
       setTimeout(() => setCopied(false), 1800)
     } catch {
       // Clipboard unavailable
@@ -216,6 +262,16 @@ export default function ProductDetails({
 
   const toggleAccordion = (key) => {
     setOpenAccordion((prev) => (prev === key ? null : key))
+  }
+
+  if (loading) {
+    return (
+      <main className="flex min-h-[70vh] items-center justify-center bg-[#F8F6F1] px-5">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#8A8174]">
+          Loading fragrance details...
+        </p>
+      </main>
+    )
   }
 
   if (!product) {
@@ -263,16 +319,13 @@ export default function ProductDetails({
 
   const discountPct =
     comparePrice > unitPrice
-      ? Math.round(
-          ((comparePrice - unitPrice) / comparePrice) * 100
-        )
+      ? Math.round(((comparePrice - unitPrice) / comparePrice) * 100)
       : 0
 
   return (
     <>
       <Helmet>
         <title>{product.name} | Fay'sParfique</title>
-
         <meta
           name="description"
           content={
@@ -283,7 +336,6 @@ export default function ProductDetails({
       </Helmet>
 
       <main className="min-h-screen bg-[#F8F6F1] pb-24 text-[#171512] lg:pb-0">
-
         {/* Breadcrumb & Quick Actions */}
         <div className="border-b border-[#ECE5D9]/80 bg-[#F8F6F1]/90 backdrop-blur-sm">
           <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-4 sm:px-8 lg:px-14">
@@ -344,11 +396,9 @@ export default function ProductDetails({
 
         {/* Main Product Overview */}
         <section className="mx-auto grid max-w-[1440px] grid-cols-1 gap-10 px-5 pb-16 pt-7 sm:px-8 sm:pt-10 lg:grid-cols-12 lg:gap-14 lg:px-14 lg:pb-24">
-
           {/* Product Gallery */}
           <div className="min-w-0 lg:col-span-7">
             <div className="flex flex-col-reverse gap-4 sm:flex-row">
-
               {images.length > 1 && (
                 <div className="flex gap-3 overflow-x-auto pb-1 sm:w-20 sm:shrink-0 sm:flex-col sm:overflow-visible sm:pb-0">
                   {images.map((image, index) => {
@@ -429,7 +479,7 @@ export default function ProductDetails({
                   >
                     <button
                       type="button"
-                      onClick={() => onToggleWishlist?.(product)}
+                      onClick={() => handleToggleWishlist(product)}
                       aria-label={
                         isWishlisted
                           ? 'Remove from wishlist'
@@ -504,10 +554,8 @@ export default function ProductDetails({
 
           {/* Purchase Panel */}
           <div className="flex flex-col lg:sticky lg:top-24 lg:col-span-5 lg:self-start">
-
             <div className="mb-3 flex items-center gap-3">
               <span className="h-px w-7 bg-[#B18B50]" />
-
               <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#A18454]">
                 {product.scentFamily || 'Fine Fragrance'}
               </span>
@@ -533,11 +581,9 @@ export default function ProductDetails({
                   >
                     ★★★★★
                   </span>
-
                   <span className="font-medium text-[#171512]">
                     {product.rating}
                   </span>
-
                   {product.reviewCount > 0 && (
                     <span className="text-[#8A8174]">
                       ({product.reviewCount}{' '}
@@ -555,7 +601,6 @@ export default function ProductDetails({
                     inStock ? 'bg-[#5E825A]' : 'bg-[#B56D60]'
                   }`}
                 />
-
                 <span className="text-[11px] font-medium text-[#6F665B]">
                   {inStock ? 'In Stock & Ready' : 'Currently Unavailable'}
                 </span>
@@ -593,7 +638,6 @@ export default function ProductDetails({
                   <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#514A40]">
                     Select Size
                   </span>
-
                   <span className="text-[11px] text-[#81796E]">
                     {activeVariant?.label}
                   </span>
@@ -623,7 +667,6 @@ export default function ProductDetails({
                         <span className="text-[11px] font-semibold tracking-wide">
                           {variant.label}
                         </span>
-
                         <span
                           className={`mt-0.5 text-[10px] ${
                             selected ? 'text-[#E8D5B2]' : 'text-[#81796E]'
@@ -644,7 +687,6 @@ export default function ProductDetails({
                 <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#514A40]">
                   Quantity
                 </span>
-
                 <span className="text-[11px] text-[#81796E] tabular-nums">
                   Subtotal:{' '}
                   <strong className="font-semibold text-[#171512]">
@@ -712,13 +754,33 @@ export default function ProductDetails({
               </button>
             </div>
 
+            {/* Wishlist Toggle Button */}
+            <button
+              type="button"
+              onClick={() => handleToggleWishlist(product)}
+              className={`mt-3 flex min-h-[46px] w-full items-center justify-center gap-2 border px-5 text-[10px] font-semibold uppercase tracking-[0.18em] transition-colors ${
+                isWishlisted
+                  ? 'border-[#B18B50] bg-[#F4EFE4] text-[#171512]'
+                  : 'border-[#DDD4C6] bg-[#FCFBF8] text-[#514A40] hover:border-[#B18B50] hover:text-[#171512]'
+              }`}
+            >
+              <Heart
+                size={15}
+                strokeWidth={1.7}
+                fill={isWishlisted ? 'currentColor' : 'none'}
+                className={isWishlisted ? 'text-[#B18B50]' : ''}
+              />
+              <span>
+                {isWishlisted ? 'Saved in Wishlist' : 'Save to Wishlist'}
+              </span>
+            </button>
+
             {/* Specifications */}
             <div className="mt-7 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-[#E6DED2] pt-6">
               <div>
                 <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
                   Collection
                 </p>
-
                 <p className="mt-1 text-[12px] font-medium text-[#171512]">
                   {collectionLabel}
                 </p>
@@ -728,7 +790,6 @@ export default function ProductDetails({
                 <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
                   Scent Family
                 </p>
-
                 <p className="mt-1 text-[12px] font-medium text-[#171512]">
                   {product.scentFamily || 'Signature'}
                 </p>
@@ -738,7 +799,6 @@ export default function ProductDetails({
                 <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
                   Concentration
                 </p>
-
                 <p className="mt-1 text-[12px] font-medium text-[#171512]">
                   {product.concentration || 'Eau de Parfum'}
                 </p>
@@ -748,7 +808,6 @@ export default function ProductDetails({
                 <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
                   Bottle Size
                 </p>
-
                 <p className="mt-1 text-[12px] font-medium text-[#171512]">
                   {activeVariant?.label || product.size || 'Standard'}
                 </p>
@@ -760,7 +819,6 @@ export default function ProductDetails({
               <div className="mt-7 border-t border-[#E6DED2] pt-6">
                 <div className="mb-3.5 flex items-center gap-2">
                   <Wind size={14} className="text-[#B18B50]" />
-
                   <h2 className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#171512]">
                     Olfactory Notes
                   </h2>
@@ -773,7 +831,6 @@ export default function ProductDetails({
                         <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-[#A18454]">
                           Top Notes
                         </span>
-
                         <p className="mt-1 text-[12px] text-[#514A40]">
                           {product.topNotes.join(' · ')}
                         </p>
@@ -785,7 +842,6 @@ export default function ProductDetails({
                         <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-[#A18454]">
                           Heart Notes
                         </span>
-
                         <p className="mt-1 text-[12px] text-[#514A40]">
                           {product.heartNotes.join(' · ')}
                         </p>
@@ -797,7 +853,6 @@ export default function ProductDetails({
                         <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-[#A18454]">
                           Base Notes
                         </span>
-
                         <p className="mt-1 text-[12px] text-[#514A40]">
                           {product.baseNotes.join(' · ')}
                         </p>
@@ -828,7 +883,6 @@ export default function ProductDetails({
                   className="flex w-full items-center justify-between py-4 text-left text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]"
                 >
                   <span>The Scent Profile</span>
-
                   <ChevronDown
                     size={15}
                     className={`text-[#A18454] transition-transform duration-200 ${
@@ -855,7 +909,6 @@ export default function ProductDetails({
                     <Clock size={13} className="text-[#B18B50]" />
                     Application & Storage
                   </span>
-
                   <ChevronDown
                     size={15}
                     className={`text-[#A18454] transition-transform duration-200 ${
@@ -882,12 +935,10 @@ export default function ProductDetails({
                   strokeWidth={1.5}
                   className="mt-0.5 shrink-0 text-[#A18454]"
                 />
-
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#171512]">
                     Swift Dispatch
                   </p>
-
                   <p className="mt-1 text-[11px] leading-relaxed text-[#756C60]">
                     Carefully packaged with flexible local & nationwide delivery.
                   </p>
@@ -900,12 +951,10 @@ export default function ProductDetails({
                   strokeWidth={1.5}
                   className="mt-0.5 shrink-0 text-[#A18454]"
                 />
-
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#171512]">
                     Curated Authenticity
                   </p>
-
                   <p className="mt-1 text-[11px] leading-relaxed text-[#756C60]">
                     Every bottle is inspected for freshness and presentation.
                   </p>
@@ -963,7 +1012,7 @@ export default function ProductDetails({
                 <ProductCard
                   key={item.id}
                   product={item}
-                  onToggleWishlist={onToggleWishlist}
+                  onToggleWishlist={handleToggleWishlist}
                   isWishlisted={wishlistIds.includes(item.id)}
                 />
               ))}
@@ -982,7 +1031,7 @@ export default function ProductDetails({
         )}
 
         {/* Mobile Sticky Action Bar */}
-        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t border-[#E2DACB] bg-[#FCFBF8]/95 px-4 py-3 backdrop-blur-md lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2.5 border-t border-[#E2DACB] bg-[#FCFBF8]/95 px-4 py-3 backdrop-blur-md lg:hidden">
           <div className="min-w-0">
             <p className="truncate text-[10px] uppercase tracking-[0.16em] text-[#81796E]">
               {activeVariant?.label || product.size || 'Standard'} · Qty {quantity}
@@ -993,24 +1042,45 @@ export default function ProductDetails({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleAddToCart}
-            disabled={!inStock}
-            className="flex h-11 shrink-0 items-center justify-center gap-2 bg-[#171512] px-5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B2] transition active:scale-[0.99] disabled:opacity-45"
-          >
-            {added ? (
-              <>
-                <Check size={15} />
-                Added
-              </>
-            ) : (
-              <>
-                <ShoppingBag size={15} />
-                {inStock ? 'Add to Bag' : 'Sold Out'}
-              </>
-            )}
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleToggleWishlist(product)}
+              aria-label={
+                isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'
+              }
+              className={`flex h-11 w-11 items-center justify-center border transition ${
+                isWishlisted
+                  ? 'border-[#B18B50] bg-[#F4EFE4] text-[#B18B50]'
+                  : 'border-[#DDD4C6] bg-[#FCFBF8] text-[#171512]'
+              }`}
+            >
+              <Heart
+                size={16}
+                strokeWidth={1.7}
+                fill={isWishlisted ? 'currentColor' : 'none'}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddToCart}
+              disabled={!inStock}
+              className="flex h-11 items-center justify-center gap-2 bg-[#171512] px-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B2] transition active:scale-[0.99] disabled:opacity-45"
+            >
+              {added ? (
+                <>
+                  <Check size={15} />
+                  Added
+                </>
+              ) : (
+                <>
+                  <ShoppingBag size={15} />
+                  {inStock ? 'Add to Bag' : 'Sold Out'}
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </main>
     </>

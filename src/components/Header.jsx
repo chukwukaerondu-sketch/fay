@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   Search,
   Heart,
@@ -23,36 +23,38 @@ const navigation = [
   { name: 'Contact', path: '/contact' },
 ]
 
-const popularSearches = [
-  'Oud',
-  'Vanilla',
-  'Bergamot',
-  'Amber',
-  'Rose',
-]
+const popularSearches = ['Oud', 'Vanilla', 'Bergamot', 'Amber', 'Rose']
 
-const formatBadgeCount = (count) =>
-  count > 99 ? '99+' : count
+const INSTAGRAM_URL =
+  'https://www.instagram.com/fays_parfique?hvrq=ZHJ1czdvM2l2ZjNj&utm_source=qr'
+
+const formatBadgeCount = (count) => (count > 99 ? '99+' : count)
 
 export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [isScrolled, setIsScrolled] = useState(false)
+  const [isSearchBtnHovered, setIsSearchBtnHovered] = useState(false)
+  const [isDrawerBagHovered, setIsDrawerBagHovered] = useState(false)
+
+  const prefersReducedMotion = useReducedMotion()
 
   // Zustand stores
   const cartCount = useCartStore((state) =>
     state.items.reduce((total, item) => total + item.quantity, 0)
   )
 
-  const wishlistCount = useWishlistStore((state) =>
-    state.items?.length ?? state.wishlist?.length ?? 0
+  const wishlistCount = useWishlistStore(
+    (state) => state.items?.length ?? state.wishlist?.length ?? 0
   )
 
   const navigate = useNavigate()
   const location = useLocation()
   const searchInputRef = useRef(null)
   const mobileSearchRef = useRef(null)
+  const menuButtonRef = useRef(null)
+  const wasMobileOpenRef = useRef(false)
 
   // Track page scroll
   useEffect(() => {
@@ -66,8 +68,7 @@ export default function Header() {
       passive: true,
     })
 
-    return () =>
-      window.removeEventListener('scroll', handleScroll)
+    return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
   // Close menus on route changes
@@ -78,49 +79,70 @@ export default function Header() {
 
   // Focus desktop search when opened
   useEffect(() => {
-    if (searchOpen) {
-      const timer = requestAnimationFrame(() => {
-        searchInputRef.current?.focus()
-      })
+    if (!searchOpen) return
 
-      return () => cancelAnimationFrame(timer)
-    }
+    const timer = requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+    })
+
+    return () => cancelAnimationFrame(timer)
   }, [searchOpen])
 
-  // Lock body scroll while mobile drawer is open
+  // Keyboard shortcut (Cmd/Ctrl + K) to toggle search & Escape to close
   useEffect(() => {
-    if (!mobileOpen) return
-
-    const previousOverflow = document.body.style.overflow
-
-    document.body.style.overflow = 'hidden'
-
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
+    const handleGlobalKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
         setMobileOpen(false)
+        setSearchOpen((prev) => !prev)
+        return
+      }
+
+      if (e.key === 'Escape') {
         setSearchOpen(false)
+        setMobileOpen(false)
       }
     }
 
-    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleGlobalKeyDown)
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown)
+  }, [])
 
-    return () => {
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', handleKeyDown)
+  // Lock body scroll while mobile drawer is open & restore menu button focus on close
+  useEffect(() => {
+    if (mobileOpen) {
+      wasMobileOpenRef.current = true
+      const previousOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+
+      const timer = requestAnimationFrame(() => {
+        mobileSearchRef.current?.focus()
+      })
+
+      return () => {
+        document.body.style.overflow = previousOverflow
+        cancelAnimationFrame(timer)
+      }
+    }
+
+    if (wasMobileOpenRef.current) {
+      wasMobileOpenRef.current = false
+      menuButtonRef.current?.focus()
     }
   }, [mobileOpen])
 
-  const executeSearch = (rawQuery) => {
-    const query = rawQuery.trim()
+  const executeSearch = useCallback(
+    (rawQuery) => {
+      const query = rawQuery.trim()
+      if (!query) return
 
-    if (!query) return
-
-    navigate(`/shop?search=${encodeURIComponent(query)}`)
-
-    setSearchOpen(false)
-    setMobileOpen(false)
-    setSearchQuery('')
-  }
+      navigate(`/shop?search=${encodeURIComponent(query)}`)
+      setSearchOpen(false)
+      setMobileOpen(false)
+      setSearchQuery('')
+    },
+    [navigate]
+  )
 
   const handleSearchSubmit = (e) => {
     e.preventDefault()
@@ -129,19 +151,18 @@ export default function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-50 w-full">
-
+      <header className="sticky top-0 z-50 w-full font-sans antialiased">
         {/* Announcement Bar */}
         <div className="bg-[#11100E] px-4 py-2 text-center text-[#E8D5B2]">
-          <p className="flex items-center justify-center gap-2 text-[10px] font-medium uppercase tracking-[0.18em]">
-            <span>Discover your signature scent</span>
+          <p className="flex items-center justify-center gap-2 text-[10px] font-medium uppercase tracking-[0.2em]">
+            <span>Affordable scents · Swift delivery</span>
 
             <span className="text-[#C5A46D]" aria-hidden="true">
               ✦
             </span>
 
             <span className="hidden xs:inline">
-              Luxury in every drop
+              Smell amazing without breaking the bank
             </span>
           </p>
         </div>
@@ -150,22 +171,22 @@ export default function Header() {
         <div
           className={`border-b border-[#E9E3D8] transition-all duration-300 ${
             isScrolled
-              ? 'bg-[#F8F6F1]/95 shadow-[0_4px_20px_-10px_rgba(23,21,18,0.12)] backdrop-blur-md'
+              ? 'bg-[#F8F6F1]/95 shadow-[0_6px_24px_-12px_rgba(23,21,18,0.14)] backdrop-blur-md'
               : 'bg-[#F8F6F1]'
           }`}
         >
           <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-12">
-            <div className="grid h-[74px] grid-cols-3 items-center gap-4 sm:h-[84px] lg:flex lg:h-[98px] lg:justify-between">
-
+            <div className="grid h-[74px] grid-cols-3 items-center gap-4 sm:h-[84px] lg:flex lg:h-[96px] lg:justify-between">
               {/* Mobile Menu Button */}
               <div className="flex items-center lg:hidden">
                 <button
+                  ref={menuButtonRef}
                   type="button"
                   onClick={() => {
                     setSearchOpen(false)
                     setMobileOpen(true)
                   }}
-                  className="rounded-full p-2.5 -ml-2.5 text-[#171512] transition-all hover:text-[#B18B50] active:scale-95"
+                  className="-ml-2 rounded-full p-2.5 text-[#171512] transition-colors hover:bg-[#EFECE4] hover:text-[#9A7A48] active:scale-95"
                   aria-label="Open navigation menu"
                   aria-expanded={mobileOpen}
                   aria-controls="mobile-navigation"
@@ -180,7 +201,7 @@ export default function Header() {
                 className="group flex shrink-0 items-center justify-self-center gap-3 sm:gap-3.5 lg:justify-self-auto"
                 aria-label="Fay'sParfique home"
               >
-                <div className="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-full border border-[#C5A46D]/60 bg-[#11100E] p-1 shadow-[0_4px_14px_rgba(17,16,14,0.16)] transition-all duration-300 group-hover:border-[#D4AF6A] sm:h-[52px] sm:w-[52px] lg:h-[60px] lg:w-[60px]">
+                <div className="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-full border border-[#C5A46D]/65 bg-[#11100E] p-1 shadow-[0_4px_14px_rgba(17,16,14,0.16)] transition-all duration-300 group-hover:border-[#D4AF6A] sm:h-[52px] sm:w-[52px] lg:h-[58px] lg:w-[58px]">
                   <img
                     src={fayLogo}
                     alt="Fay's Parfique emblem"
@@ -189,11 +210,11 @@ export default function Header() {
                 </div>
 
                 <div className="flex flex-col items-start">
-                  <span className="whitespace-nowrap font-serif text-[19px] leading-none tracking-[0.07em] text-[#171512] sm:text-[24px] lg:text-[28px]">
+                  <span className="whitespace-nowrap font-serif text-[19px] font-normal leading-none tracking-[0.06em] text-[#171512] sm:text-[24px] lg:text-[27px]">
                     Fay's<span className="text-[#B18B50]">Parfique</span>
                   </span>
 
-                  <span className="mt-1.5 hidden text-[7.5px] uppercase tracking-[0.34em] text-[#8A7C66] transition-colors group-hover:text-[#B18B50] sm:block lg:text-[8.5px]">
+                  <span className="mt-1.5 hidden text-[7.5px] font-medium uppercase tracking-[0.32em] text-[#7D715E] transition-colors group-hover:text-[#9A7A48] sm:block lg:text-[8.5px]">
                     The Art of Fragrance
                   </span>
                 </div>
@@ -202,7 +223,7 @@ export default function Header() {
               {/* Desktop Navigation */}
               <nav
                 aria-label="Primary navigation"
-                className="hidden items-center gap-10 lg:flex"
+                className="hidden items-center gap-9 xl:gap-10 lg:flex"
               >
                 {navigation.map((item) => (
                   <NavLink
@@ -210,10 +231,10 @@ export default function Header() {
                     to={item.path}
                     end={item.path === '/'}
                     className={({ isActive }) =>
-                      `relative py-2 text-[11px] font-medium uppercase tracking-[0.18em] transition-colors duration-300 ${
+                      `relative py-2 text-[11px] font-semibold uppercase tracking-[0.18em] transition-colors duration-200 ${
                         isActive
-                          ? 'text-[#B18B50]'
-                          : 'text-[#4C4841] hover:text-[#B18B50]'
+                          ? 'text-[#9A7A48]'
+                          : 'text-[#4C4841] hover:text-[#171512]'
                       }`
                     }
                   >
@@ -239,8 +260,7 @@ export default function Header() {
               </nav>
 
               {/* Header Actions */}
-              <div className="flex items-center justify-end gap-1 sm:gap-3">
-
+              <div className="flex items-center justify-end gap-1 sm:gap-2.5">
                 {/* Search */}
                 <button
                   type="button"
@@ -250,12 +270,10 @@ export default function Header() {
                   }}
                   className={`rounded-full p-2.5 transition-all active:scale-95 ${
                     searchOpen
-                      ? 'bg-[#EFECE4] text-[#B18B50]'
-                      : 'text-[#29251F] hover:text-[#B18B50]'
+                      ? 'bg-[#EFE8DC] text-[#9A7A48]'
+                      : 'text-[#29251F] hover:bg-[#EFECE4] hover:text-[#9A7A48]'
                   }`}
-                  aria-label={
-                    searchOpen ? 'Close search' : 'Search products'
-                  }
+                  aria-label={searchOpen ? 'Close search' : 'Search products'}
                   aria-expanded={searchOpen}
                 >
                   {searchOpen ? (
@@ -268,13 +286,16 @@ export default function Header() {
                 {/* Wishlist */}
                 <Link
                   to="/wishlist"
-                  className="relative hidden p-2.5 text-[#29251F] transition-all hover:text-[#B18B50] active:scale-95 sm:flex"
+                  className="relative hidden rounded-full p-2.5 text-[#29251F] transition-all hover:bg-[#EFECE4] hover:text-[#9A7A48] active:scale-95 sm:flex"
                   aria-label={`Wishlist (${wishlistCount} items)`}
                 >
                   <Heart size={20} strokeWidth={1.6} />
 
                   {wishlistCount > 0 && (
-                    <span className="absolute right-1.5 top-1.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-[#171512] px-1 text-[9px] font-medium text-[#E8D5B2]">
+                    <span
+                      style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+                      className="absolute right-1 top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-semibold tabular-nums"
+                    >
                       {formatBadgeCount(wishlistCount)}
                     </span>
                   )}
@@ -283,13 +304,16 @@ export default function Header() {
                 {/* Shopping Bag */}
                 <Link
                   to="/cart"
-                  className="relative -mr-2 p-2.5 text-[#29251F] transition-all hover:text-[#B18B50] active:scale-95 sm:mr-0"
+                  className="relative -mr-1.5 rounded-full p-2.5 text-[#29251F] transition-all hover:bg-[#EFECE4] hover:text-[#9A7A48] active:scale-95 sm:mr-0"
                   aria-label={`Shopping bag (${cartCount} items)`}
                 >
                   <ShoppingBag size={20} strokeWidth={1.6} />
 
                   {cartCount > 0 && (
-                    <span className="absolute right-1.5 top-1.5 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[#B18B50] px-1 text-[9px] font-medium text-white shadow-sm">
+                    <span
+                      style={{ backgroundColor: '#B18B50', color: '#171512' }}
+                      className="absolute right-1 top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold tabular-nums shadow-xs"
+                    >
                       {formatBadgeCount(cartCount)}
                     </span>
                   )}
@@ -298,26 +322,32 @@ export default function Header() {
             </div>
 
             {/* Expandable Search Panel */}
-            <AnimatePresence>
+            <AnimatePresence initial={false}>
               {searchOpen && (
                 <motion.div
-                  initial={{ height: 0, opacity: 0 }}
+                  initial={
+                    prefersReducedMotion ? false : { height: 0, opacity: 0 }
+                  }
                   animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
+                  exit={
+                    prefersReducedMotion
+                      ? undefined
+                      : { height: 0, opacity: 0 }
+                  }
                   transition={{
                     duration: 0.24,
-                    ease: 'easeOut',
+                    ease: [0.22, 1, 0.36, 1],
                   }}
                   className="overflow-hidden border-t border-[#E9E3D8]"
                 >
                   <div className="space-y-3.5 py-4 sm:py-5">
                     <form
                       onSubmit={handleSearchSubmit}
-                      className="flex items-center gap-3 border border-[#E2DACB] bg-white/80 px-3.5 py-2.5 transition-colors focus-within:border-[#B18B50]"
+                      className="flex items-center gap-3 border border-[#DDD4C6] bg-white px-3.5 py-2 shadow-[0_6px_18px_rgba(23,21,18,0.03)] transition-colors focus-within:border-[#B18B50]"
                     >
                       <Search
                         size={18}
-                        className="shrink-0 text-[#B18B50]"
+                        className="shrink-0 text-[#9A7A48]"
                       />
 
                       <input
@@ -326,7 +356,8 @@ export default function Header() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search notes, collections, or scents..."
-                        className="min-w-0 flex-1 bg-transparent text-[16px] text-[#171512] outline-none placeholder:text-[#9E9485] sm:text-sm"
+                        aria-label="Search fragrances"
+                        className="min-w-0 flex-1 bg-transparent text-[16px] text-[#171512] outline-none placeholder:text-[#968D80] sm:text-sm"
                       />
 
                       {searchQuery && (
@@ -336,7 +367,7 @@ export default function Header() {
                             setSearchQuery('')
                             searchInputRef.current?.focus()
                           }}
-                          className="p-1 text-[#9E9485] hover:text-[#171512]"
+                          className="rounded-full p-1 text-[#8A8174] transition-colors hover:bg-[#F4F0E8] hover:text-[#171512]"
                           aria-label="Clear search query"
                         >
                           <X size={15} />
@@ -345,32 +376,55 @@ export default function Header() {
 
                       <button
                         type="submit"
-                        className="shrink-0 bg-[#171512] px-3 py-1.5 text-[10px] font-medium uppercase tracking-[0.16em] text-[#E8D5B2] transition-colors hover:bg-[#B18B50] hover:text-white"
+                        onMouseEnter={() => setIsSearchBtnHovered(true)}
+                        onMouseLeave={() => setIsSearchBtnHovered(false)}
+                        onFocus={() => setIsSearchBtnHovered(true)}
+                        onBlur={() => setIsSearchBtnHovered(false)}
+                        style={{
+                          backgroundColor: isSearchBtnHovered
+                            ? '#B18B50'
+                            : '#171512',
+                          color: isSearchBtnHovered ? '#171512' : '#E8D5B2',
+                        }}
+                        className="shrink-0 px-3.5 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] transition-colors"
                       >
-                        Search
+                        <span
+                          style={{
+                            color: isSearchBtnHovered ? '#171512' : '#E8D5B2',
+                          }}
+                          className="whitespace-nowrap"
+                        >
+                          Search
+                        </span>
                       </button>
                     </form>
 
                     {/* Popular Searches */}
-                    <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
-                      <span className="flex shrink-0 items-center gap-1 text-[10px] uppercase tracking-[0.14em] text-[#8A7C66]">
-                        <Sparkles
-                          size={11}
-                          className="text-[#B18B50]"
-                        />
-                        Popular:
-                      </span>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7D715E]">
+                          <Sparkles
+                            size={11}
+                            className="text-[#9A7A48]"
+                          />
+                          Popular:
+                        </span>
 
-                      {popularSearches.map((term) => (
-                        <button
-                          key={term}
-                          type="button"
-                          onClick={() => executeSearch(term)}
-                          className="shrink-0 bg-[#EFECE4]/80 px-2.5 py-1 text-[11px] text-[#4C4841] transition-colors hover:bg-[#B18B50] hover:text-white"
-                        >
-                          {term}
-                        </button>
-                      ))}
+                        {popularSearches.map((term) => (
+                          <button
+                            key={term}
+                            type="button"
+                            onClick={() => executeSearch(term)}
+                            className="shrink-0 rounded-full border border-[#E5DEC9] bg-[#FCFBF8] px-3 py-1 text-[11px] font-medium text-[#4C4841] transition-colors hover:border-[#B18B50] hover:bg-[#171512] hover:text-[#E8D5B2]"
+                          >
+                            {term}
+                          </button>
+                        ))}
+                      </div>
+
+                      <span className="hidden shrink-0 text-[10px] text-[#8A8174] md:inline">
+                        Press <kbd className="rounded border border-[#DDD4C6] bg-[#FCFBF8] px-1.5 py-0.5 font-sans text-[9.5px] text-[#514A40]">Esc</kbd> to close
+                      </span>
                     </div>
                   </div>
                 </motion.div>
@@ -386,12 +440,12 @@ export default function Header() {
           <>
             {/* Backdrop */}
             <motion.div
-              initial={{ opacity: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.25 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: 0.22 }}
               onClick={() => setMobileOpen(false)}
-              className="fixed inset-0 z-[60] bg-[#11100E]/50 backdrop-blur-[2px] lg:hidden"
+              className="fixed inset-0 z-[60] bg-[#11100E]/55 backdrop-blur-[2px] lg:hidden"
               aria-hidden="true"
             />
 
@@ -401,9 +455,9 @@ export default function Header() {
               role="dialog"
               aria-modal="true"
               aria-label="Mobile navigation"
-              initial={{ x: '-100%' }}
+              initial={prefersReducedMotion ? false : { x: '-100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
+              exit={prefersReducedMotion ? undefined : { x: '-100%' }}
               transition={{
                 type: 'spring',
                 damping: 30,
@@ -413,9 +467,9 @@ export default function Header() {
             >
               <div>
                 {/* Drawer Header */}
-                <div className="flex items-center justify-between border-b border-[#E9E3D8] px-6 py-5">
+                <div className="flex items-center justify-between border-b border-[#E9E3D8] bg-[#FCFBF8] px-6 py-5">
                   <div className="flex items-center gap-3">
-                    <div className="h-[46px] w-[46px] shrink-0 overflow-hidden rounded-full border border-[#C5A46D]/60 bg-[#11100E] p-1">
+                    <div className="h-[46px] w-[46px] shrink-0 overflow-hidden rounded-full border border-[#C5A46D]/65 bg-[#11100E] p-1">
                       <img
                         src={fayLogo}
                         alt="Fay's Parfique emblem"
@@ -424,11 +478,11 @@ export default function Header() {
                     </div>
 
                     <div>
-                      <p className="font-serif text-[20px] leading-none tracking-[0.06em] text-[#171512]">
+                      <p className="font-serif text-[20px] font-normal leading-none tracking-[0.06em] text-[#171512]">
                         Fay's<span className="text-[#B18B50]">Parfique</span>
                       </p>
 
-                      <p className="mt-1.5 text-[8px] uppercase tracking-[0.3em] text-[#8A7C66]">
+                      <p className="mt-1.5 text-[8px] font-medium uppercase tracking-[0.28em] text-[#7D715E]">
                         The Art of Fragrance
                       </p>
                     </div>
@@ -437,7 +491,7 @@ export default function Header() {
                   <button
                     type="button"
                     onClick={() => setMobileOpen(false)}
-                    className="-mr-2 p-2 text-[#29251F] transition-all hover:text-[#B18B50] active:scale-95"
+                    className="-mr-2 rounded-full p-2 text-[#29251F] transition-colors hover:bg-[#EFECE4] hover:text-[#9A7A48] active:scale-95"
                     aria-label="Close navigation menu"
                   >
                     <X size={22} strokeWidth={1.6} />
@@ -448,11 +502,11 @@ export default function Header() {
                 <div className="px-6 pt-5">
                   <form
                     onSubmit={handleSearchSubmit}
-                    className="flex items-center gap-2.5 border border-[#E5DEC9] bg-white px-3.5 py-2.5 focus-within:border-[#B18B50]"
+                    className="flex items-center gap-2 border border-[#DDD4C6] bg-white px-3 py-2 focus-within:border-[#B18B50]"
                   >
                     <Search
                       size={16}
-                      className="shrink-0 text-[#B18B50]"
+                      className="shrink-0 text-[#9A7A48]"
                     />
 
                     <input
@@ -461,31 +515,44 @@ export default function Header() {
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Find a fragrance..."
-                      className="min-w-0 flex-1 bg-transparent text-[16px] text-[#171512] outline-none placeholder:text-[#9E9485]"
+                      aria-label="Find a fragrance"
+                      className="min-w-0 flex-1 bg-transparent text-[16px] text-[#171512] outline-none placeholder:text-[#968D80]"
                     />
 
-                    {searchQuery && (
+                    {searchQuery ? (
                       <button
                         type="button"
-                        onClick={() => setSearchQuery('')}
+                        onClick={() => {
+                          setSearchQuery('')
+                          mobileSearchRef.current?.focus()
+                        }}
                         aria-label="Clear search"
-                        className="text-[#9E9485] hover:text-[#171512]"
+                        className="rounded-full p-1 text-[#8A8174] hover:bg-[#F4F0E8] hover:text-[#171512]"
                       >
                         <X size={14} />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        className="rounded-sm bg-[#F5F0E6] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#514A40] hover:bg-[#171512] hover:text-[#E8D5B2]"
+                      >
+                        Go
                       </button>
                     )}
                   </form>
                 </div>
 
                 {/* Navigation Links */}
-                <nav className="mt-4 flex flex-col px-6">
+                <nav aria-label="Mobile menu links" className="mt-4 flex flex-col px-6">
                   {navigation.map((item, index) => (
                     <motion.div
                       key={item.name}
-                      initial={{ opacity: 0, x: -12 }}
+                      initial={
+                        prefersReducedMotion ? false : { opacity: 0, x: -12 }
+                      }
                       animate={{ opacity: 1, x: 0 }}
                       transition={{
-                        delay: 0.05 + index * 0.05,
+                        delay: 0.05 + index * 0.04,
                       }}
                     >
                       <NavLink
@@ -493,10 +560,10 @@ export default function Header() {
                         end={item.path === '/'}
                         onClick={() => setMobileOpen(false)}
                         className={({ isActive }) =>
-                          `flex min-h-[54px] items-center justify-between border-b border-[#E9E3D8] text-[12px] font-medium uppercase tracking-[0.18em] transition-colors ${
+                          `flex min-h-[54px] items-center justify-between border-b border-[#E9E3D8] text-[12px] font-semibold uppercase tracking-[0.18em] transition-colors ${
                             isActive
-                              ? 'text-[#B18B50]'
-                              : 'text-[#29251F] active:text-[#B18B50]'
+                              ? 'text-[#9A7A48]'
+                              : 'text-[#29251F] hover:text-[#9A7A48]'
                           }`
                         }
                       >
@@ -513,9 +580,7 @@ export default function Header() {
                             <ChevronRight
                               size={16}
                               className={
-                                isActive
-                                  ? 'text-[#B18B50]'
-                                  : 'text-[#9E9485]'
+                                isActive ? 'text-[#9A7A48]' : 'text-[#8A8174]'
                               }
                             />
                           </>
@@ -529,22 +594,18 @@ export default function Header() {
               {/* Bottom Utility Section */}
               <div className="mt-8 space-y-5 border-t border-[#E9E3D8] bg-[#F2EFE8] px-6 py-6">
                 <div className="grid grid-cols-2 gap-3">
-
                   {/* Wishlist */}
                   <Link
                     to="/wishlist"
                     onClick={() => setMobileOpen(false)}
-                    className="flex min-h-[46px] items-center justify-center gap-2 border border-[#E5DEC9] bg-[#F8F6F1] px-3 text-[11px] font-medium uppercase tracking-[0.12em] text-[#29251F] transition-colors active:border-[#B18B50]"
+                    className="flex min-h-[46px] items-center justify-center gap-2 border border-[#DDD4C6] bg-[#FCFBF8] px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#29251F] transition-colors hover:border-[#B18B50]"
                   >
-                    <Heart
-                      size={16}
-                      className="text-[#B18B50]"
-                    />
+                    <Heart size={16} className="text-[#9A7A48]" />
 
                     <span>Wishlist</span>
 
                     {wishlistCount > 0 && (
-                      <span className="text-[#8A7C66]">
+                      <span className="text-[#7D715E] tabular-nums">
                         ({formatBadgeCount(wishlistCount)})
                       </span>
                     )}
@@ -554,29 +615,49 @@ export default function Header() {
                   <Link
                     to="/cart"
                     onClick={() => setMobileOpen(false)}
-                    className="flex min-h-[46px] items-center justify-center gap-2 bg-[#171512] px-3 text-[11px] font-medium uppercase tracking-[0.12em] text-[#E8D5B2] transition-colors active:bg-[#B18B50] active:text-white"
+                    onMouseEnter={() => setIsDrawerBagHovered(true)}
+                    onMouseLeave={() => setIsDrawerBagHovered(false)}
+                    onFocus={() => setIsDrawerBagHovered(true)}
+                    onBlur={() => setIsDrawerBagHovered(false)}
+                    style={{
+                      backgroundColor: isDrawerBagHovered
+                        ? '#B18B50'
+                        : '#171512',
+                      color: isDrawerBagHovered ? '#171512' : '#E8D5B2',
+                    }}
+                    className="flex min-h-[46px] items-center justify-center gap-2 px-3 text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors"
                   >
-                    <ShoppingBag size={16} />
+                    <ShoppingBag
+                      size={16}
+                      style={{
+                        color: isDrawerBagHovered ? '#171512' : '#E8D5B2',
+                      }}
+                    />
 
-                    <span>
+                    <span
+                      style={{
+                        color: isDrawerBagHovered ? '#171512' : '#E8D5B2',
+                      }}
+                      className="whitespace-nowrap tabular-nums"
+                    >
                       Bag ({formatBadgeCount(cartCount)})
                     </span>
                   </Link>
                 </div>
 
-                {/* Brand Tagline */}
-                <div className="flex items-center justify-between pt-2 text-[#7A7061]">
-                  <span className="text-[9px] uppercase tracking-[0.2em]">
-                    Elegance has a fragrance.
+                {/* Brand Tagline & Social */}
+                <div className="flex items-center justify-between pt-2 text-[#6E665B]">
+                  <span className="text-[9.5px] font-medium uppercase tracking-[0.18em]">
+                    Swift delivery · Great value
                   </span>
 
                   <a
-                    href="https://instagram.com/"
+                    href={INSTAGRAM_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#29251F] transition-colors hover:text-[#B18B50]"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#171512] transition-colors hover:text-[#9A7A48]"
                   >
-                    Instagram
+                    <span>Instagram</span>
                     <ArrowUpRight size={14} />
                   </a>
                 </div>
