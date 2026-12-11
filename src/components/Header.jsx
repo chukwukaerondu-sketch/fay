@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
@@ -10,11 +10,16 @@ import {
   ChevronRight,
   ArrowUpRight,
   Sparkles,
+  ArrowRight,
+  CornerDownLeft,
 } from 'lucide-react'
 
 import fayLogo from '../assets/faylogo.webp'
 import useCartStore from '../store/cartstore'
 import useWishlistStore from '../store/wishliststore'
+import { formatPrice } from '../utils/formatPrice'
+
+const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 
 const navigation = [
   { name: 'Home', path: '/' },
@@ -23,24 +28,120 @@ const navigation = [
   { name: 'Contact', path: '/contact' },
 ]
 
-const popularSearches = ['Oud', 'Vanilla', 'Bergamot', 'Amber', 'Rose']
-
 const INSTAGRAM_URL =
   'https://www.instagram.com/fays_parfique?hvrq=ZHJ1czdvM2l2ZjNj&utm_source=qr'
 
 const formatBadgeCount = (count) => (count > 99 ? '99+' : count)
 
+let cachedCatalogue = null
+let cataloguePromise = null
+
+function loadCatalogueProducts() {
+  if (Array.isArray(cachedCatalogue)) {
+    return Promise.resolve(cachedCatalogue)
+  }
+  if (cataloguePromise) {
+    return cataloguePromise
+  }
+
+  cataloguePromise = fetch(`${API_BASE}/products`)
+    .then((res) => (res.ok ? res.json() : null))
+    .then((json) => {
+      const list = Array.isArray(json?.data?.products)
+        ? json.data.products
+        : Array.isArray(json?.products)
+          ? json.products
+          : []
+      cachedCatalogue = list
+      return list
+    })
+    .catch(() => [])
+    .finally(() => {
+      cataloguePromise = null
+    })
+
+  return cataloguePromise
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function HighlightMatch({ text, query }) {
+  const cleanText = String(text || '')
+  const cleanQuery = String(query || '').trim()
+  if (!cleanQuery || !cleanText) return cleanText
+
+  const parts = cleanText.split(new RegExp(`(${escapeRegExp(cleanQuery)})`, 'ig'))
+  return parts.map((part, idx) =>
+    part.toLowerCase() === cleanQuery.toLowerCase() ? (
+      <mark
+        key={idx}
+        className="rounded-xs bg-[#E8D5B2]/80 px-0.5 font-semibold text-[#171512]"
+      >
+        {part}
+      </mark>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  )
+}
+
+function scoreProductMatch(product, tokens, rawLower) {
+  const name = String(product.name || '').toLowerCase()
+  const brand = String(product.brand || '').toLowerCase()
+  const scentFamily = String(
+    product.scentFamily || product.fragranceFamily || ''
+  ).toLowerCase()
+  const category = String(product.category || '').toLowerCase()
+  const concentration = String(product.concentration || '').toLowerCase()
+  const notesArray = Array.isArray(product.notes) ? product.notes : []
+  const notesText = notesArray.join(' ').toLowerCase()
+  const searchable = `${name} ${brand} ${scentFamily} ${category} ${concentration} ${notesText}`
+
+  for (const token of tokens) {
+    if (!searchable.includes(token)) {
+      return { score: 0, matchedNote: null }
+    }
+  }
+
+  let score = 10
+  if (name === rawLower) score += 120
+  else if (name.startsWith(rawLower)) score += 85
+  else if (name.includes(rawLower)) score += 55
+
+  if (brand.startsWith(rawLower)) score += 35
+  else if (brand.includes(rawLower)) score += 20
+
+  if (scentFamily.includes(rawLower)) score += 30
+  if (category.includes(rawLower)) score += 18
+  if (concentration.includes(rawLower)) score += 12
+
+  const matchedNote =
+    notesArray.find((note) =>
+      tokens.some((token) => String(note).toLowerCase().includes(token))
+    ) || null
+
+  if (matchedNote) score += 28
+  if (product.inStock !== false) score += 8
+  if (product.bestseller) score += 4
+
+  return { score, matchedNote }
+}
+
 export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const [catalogue, setCatalogue] = useState(() => cachedCatalogue || [])
+  const [loadingCatalogue, setLoadingCatalogue] = useState(!cachedCatalogue)
   const [isScrolled, setIsScrolled] = useState(false)
   const [isSearchBtnHovered, setIsSearchBtnHovered] = useState(false)
   const [isDrawerBagHovered, setIsDrawerBagHovered] = useState(false)
 
   const prefersReducedMotion = useReducedMotion()
 
-  // Zustand stores
   const cartCount = useCartStore((state) =>
     state.items.reduce((total, item) => total + item.quantity, 0)
   )
@@ -56,28 +157,86 @@ export default function Header() {
   const menuButtonRef = useRef(null)
   const wasMobileOpenRef = useRef(false)
 
-  // Track page scroll
+  useEffect(() => {
+    let active = true
+    loadCatalogueProducts().then((products) => {
+      if (!active) return
+      setCatalogue(products)
+      setLoadingCatalogue(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const popularSearches = useMemo(() => {
+    if (!catalogue.length) return []
+
+    const counts = new Map()
+    catalogue.forEach((item) => {
+      if (item.inStock === false) return
+      const family = String(item.scentFamily || item.fragranceFamily || '').trim()
+      if (family) {
+        counts.set(family, (counts.get(family) || 0) + 2)
+      }
+      if (Array.isArray(item.notes)) {
+        item.notes.slice(0, 3).forEach((note) => {
+          const clean = String(note || '').trim()
+          if (clean) counts.set(clean, (counts.get(clean) || 0) + 1)
+        })
+      }
+    })
+
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([term]) => term)
+  }, [catalogue])
+
+  const { suggestions, totalMatches } = useMemo(() => {
+    const trimmed = searchQuery.trim()
+    if (!trimmed) {
+      return { suggestions: [], totalMatches: 0 }
+    }
+
+    const rawLower = trimmed.toLowerCase()
+    const tokens = rawLower.split(/\s+/).filter(Boolean)
+
+    const ranked = []
+    for (const product of catalogue) {
+      const { score, matchedNote } = scoreProductMatch(product, tokens, rawLower)
+      if (score > 0) {
+        ranked.push({ product, score, matchedNote })
+      }
+    }
+
+    ranked.sort((a, b) => b.score - a.score)
+
+    return {
+      suggestions: ranked.slice(0, 6),
+      totalMatches: ranked.length,
+    }
+  }, [catalogue, searchQuery])
+
+  useEffect(() => {
+    setActiveIndex(-1)
+  }, [searchQuery])
+
   useEffect(() => {
     const handleScroll = () => {
       setIsScrolled(window.scrollY > 16)
     }
 
     handleScroll()
-
-    window.addEventListener('scroll', handleScroll, {
-      passive: true,
-    })
-
+    window.addEventListener('scroll', handleScroll, { passive: true })
     return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
-  // Close menus on route changes
   useEffect(() => {
     setMobileOpen(false)
     setSearchOpen(false)
   }, [location.pathname, location.search])
 
-  // Focus desktop search when opened
   useEffect(() => {
     if (!searchOpen) return
 
@@ -88,7 +247,6 @@ export default function Header() {
     return () => cancelAnimationFrame(timer)
   }, [searchOpen])
 
-  // Keyboard shortcut (Cmd/Ctrl + K) to toggle search & Escape to close
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -108,7 +266,6 @@ export default function Header() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown)
   }, [])
 
-  // Lock body scroll while mobile drawer is open & restore menu button focus on close
   useEffect(() => {
     if (mobileOpen) {
       wasMobileOpenRef.current = true
@@ -140,13 +297,46 @@ export default function Header() {
       setSearchOpen(false)
       setMobileOpen(false)
       setSearchQuery('')
+      setActiveIndex(-1)
+    },
+    [navigate]
+  )
+
+  const openProductSuggestion = useCallback(
+    (product) => {
+      const targetUrl = product.slug
+        ? `/product/${product.id}/${product.slug}`
+        : `/product/${product.id}`
+      navigate(targetUrl)
+      setSearchOpen(false)
+      setMobileOpen(false)
+      setSearchQuery('')
+      setActiveIndex(-1)
     },
     [navigate]
   )
 
   const handleSearchSubmit = (e) => {
     e.preventDefault()
+    if (activeIndex >= 0 && suggestions[activeIndex]) {
+      openProductSuggestion(suggestions[activeIndex].product)
+      return
+    }
     executeSearch(searchQuery)
+  }
+
+  const handleSearchKeyDown = (e) => {
+    if (!suggestions.length) return
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveIndex((prev) => (prev + 1) % suggestions.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveIndex((prev) =>
+        prev <= 0 ? suggestions.length - 1 : prev - 1
+      )
+    }
   }
 
   return (
@@ -345,18 +535,18 @@ export default function Header() {
                       onSubmit={handleSearchSubmit}
                       className="flex items-center gap-3 border border-[#DDD4C6] bg-white px-3.5 py-2 shadow-[0_6px_18px_rgba(23,21,18,0.03)] transition-colors focus-within:border-[#B18B50]"
                     >
-                      <Search
-                        size={18}
-                        className="shrink-0 text-[#9A7A48]"
-                      />
+                      <Search size={18} className="shrink-0 text-[#9A7A48]" />
 
                       <input
                         ref={searchInputRef}
                         type="search"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search notes, collections, or scents..."
+                        onKeyDown={handleSearchKeyDown}
+                        placeholder="Search fragrances, notes, or brands..."
                         aria-label="Search fragrances"
+                        aria-autocomplete="list"
+                        aria-expanded={searchQuery.trim().length > 0}
                         className="min-w-0 flex-1 bg-transparent text-[16px] text-[#171512] outline-none placeholder:text-[#968D80] sm:text-sm"
                       />
 
@@ -399,33 +589,217 @@ export default function Header() {
                       </button>
                     </form>
 
-                    {/* Popular Searches */}
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                        <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7D715E]">
-                          <Sparkles
-                            size={11}
-                            className="text-[#9A7A48]"
-                          />
-                          Popular:
-                        </span>
+                    {/* Live Autocomplete Suggestions */}
+                    {searchQuery.trim() ? (
+                      <div className="border border-[#E6DED2] bg-[#FCFBF8] shadow-[0_14px_34px_rgba(23,21,18,0.06)]">
+                        <div className="flex items-center justify-between border-b border-[#EFE9DF] px-3.5 py-2 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#8A8174]">
+                          <span>
+                            {loadingCatalogue
+                              ? 'Searching catalogue...'
+                              : totalMatches > 0
+                                ? `Matching Fragrances (${totalMatches})`
+                                : 'No Matching Fragrances'}
+                          </span>
 
-                        {popularSearches.map((term) => (
-                          <button
-                            key={term}
-                            type="button"
-                            onClick={() => executeSearch(term)}
-                            className="shrink-0 rounded-full border border-[#E5DEC9] bg-[#FCFBF8] px-3 py-1 text-[11px] font-medium text-[#4C4841] transition-colors hover:border-[#B18B50] hover:bg-[#171512] hover:text-[#E8D5B2]"
-                          >
-                            {term}
-                          </button>
-                        ))}
+                          {totalMatches > 0 && (
+                            <span className="hidden items-center gap-1 text-[9px] font-medium normal-case tracking-normal text-[#8A8174] sm:inline-flex">
+                              <CornerDownLeft size={10} /> Use ↑↓ & Enter
+                            </span>
+                          )}
+                        </div>
+
+                        {suggestions.length > 0 ? (
+                          <>
+                            <ul
+                              role="listbox"
+                              aria-label="Suggested fragrances"
+                              className="max-h-[340px] divide-y divide-[#EFE9DF] overflow-y-auto"
+                            >
+                              {suggestions.map(
+                                ({ product, matchedNote }, idx) => {
+                                  const isHighlighted = idx === activeIndex
+                                  const isOutOfStock = product.inStock === false
+                                  const family =
+                                    product.scentFamily ||
+                                    product.fragranceFamily
+                                  const bottleSize = product.size || '100ml'
+
+                                  return (
+                                    <li
+                                      key={product.id}
+                                      role="option"
+                                      aria-selected={isHighlighted}
+                                    >
+                                      <button
+                                        type="button"
+                                        onMouseEnter={() =>
+                                          setActiveIndex(idx)
+                                        }
+                                        onClick={() =>
+                                          openProductSuggestion(product)
+                                        }
+                                        className={`flex w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors ${
+                                          isHighlighted
+                                            ? 'bg-[#F3ECE0]'
+                                            : 'hover:bg-[#F6F2EA]'
+                                        }`}
+                                      >
+                                        <div className="h-12 w-10 shrink-0 overflow-hidden border border-[#E6DED2] bg-[#EFECE6]">
+                                          {product.image ? (
+                                            <img
+                                              src={product.image}
+                                              alt={product.name}
+                                              className="h-full w-full object-cover"
+                                            />
+                                          ) : (
+                                            <div className="flex h-full w-full items-center justify-center font-serif text-xs italic text-[#9A7A48]">
+                                              FP
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex items-center gap-2">
+                                            <span className="truncate text-[9px] font-semibold uppercase tracking-[0.18em] text-[#9A7A48]">
+                                              <HighlightMatch
+                                                text={
+                                                  product.brand ||
+                                                  "Fay'sParfique"
+                                                }
+                                                query={searchQuery}
+                                              />
+                                            </span>
+
+                                            {isOutOfStock && (
+                                              <span className="rounded-xs bg-[#171512]/10 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-[#6F665B]">
+                                                Sold Out
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          <p className="mt-0.5 truncate font-serif text-[15px] text-[#171512]">
+                                            <HighlightMatch
+                                              text={product.name}
+                                              query={searchQuery}
+                                            />
+                                          </p>
+
+                                          <p className="mt-0.5 truncate text-[11px] text-[#7D715E]">
+                                            {family && (
+                                              <>
+                                                <HighlightMatch
+                                                  text={family}
+                                                  query={searchQuery}
+                                                />
+                                                <span className="mx-1.5 text-[#C5A46D]">
+                                                  ·
+                                                </span>
+                                              </>
+                                            )}
+                                            <span className="uppercase">
+                                              {bottleSize}
+                                            </span>
+                                            {matchedNote && (
+                                              <>
+                                                <span className="mx-1.5 text-[#C5A46D]">
+                                                  ·
+                                                </span>
+                                                <span>
+                                                  Note:{' '}
+                                                  <HighlightMatch
+                                                    text={matchedNote}
+                                                    query={searchQuery}
+                                                  />
+                                                </span>
+                                              </>
+                                            )}
+                                          </p>
+                                        </div>
+
+                                        <div className="flex shrink-0 items-center gap-2.5">
+                                          <span className="text-xs font-semibold tabular-nums text-[#171512] sm:text-sm">
+                                            {formatPrice(product.price)}
+                                          </span>
+                                          <ArrowRight
+                                            size={14}
+                                            className="text-[#9A7A48]"
+                                          />
+                                        </div>
+                                      </button>
+                                    </li>
+                                  )
+                                }
+                              )}
+                            </ul>
+
+                            {totalMatches > suggestions.length && (
+                              <button
+                                type="button"
+                                onClick={() => executeSearch(searchQuery)}
+                                className="flex w-full items-center justify-center gap-2 border-t border-[#E6DED2] bg-[#F4EFE6] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#171512] transition-colors hover:bg-[#171512] hover:text-[#E8D5B2]"
+                              >
+                                <span>
+                                  View all {totalMatches} results for “
+                                  {searchQuery.trim()}”
+                                </span>
+                                <ArrowRight size={13} />
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          !loadingCatalogue && (
+                            <div className="px-4 py-5 text-center">
+                              <p className="text-xs text-[#6F665B]">
+                                No fragrances found matching “
+                                <span className="font-semibold text-[#171512]">
+                                  {searchQuery.trim()}
+                                </span>
+                                ”.
+                              </p>
+                              <Link
+                                to="/shop"
+                                onClick={() => setSearchOpen(false)}
+                                className="mt-3 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#9A7A48] underline underline-offset-4 hover:text-[#171512]"
+                              >
+                                <span>Browse All Fragrances</span>
+                                <ArrowRight size={12} />
+                              </Link>
+                            </div>
+                          )
+                        )}
                       </div>
+                    ) : (
+                      /* Dynamic Popular Searches from Live Catalogue */
+                      popularSearches.length > 0 && (
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7D715E]">
+                              <Sparkles size={11} className="text-[#9A7A48]" />
+                              Popular:
+                            </span>
 
-                      <span className="hidden shrink-0 text-[10px] text-[#8A8174] md:inline">
-                        Press <kbd className="rounded border border-[#DDD4C6] bg-[#FCFBF8] px-1.5 py-0.5 font-sans text-[9.5px] text-[#514A40]">Esc</kbd> to close
-                      </span>
-                    </div>
+                            {popularSearches.map((term) => (
+                              <button
+                                key={term}
+                                type="button"
+                                onClick={() => setSearchQuery(term)}
+                                className="shrink-0 rounded-full border border-[#E5DEC9] bg-[#FCFBF8] px-3 py-1 text-[11px] font-medium text-[#4C4841] transition-colors hover:border-[#B18B50] hover:bg-[#171512] hover:text-[#E8D5B2]"
+                              >
+                                {term}
+                              </button>
+                            ))}
+                          </div>
+
+                          <span className="hidden shrink-0 text-[10px] text-[#8A8174] md:inline">
+                            Press{' '}
+                            <kbd className="rounded border border-[#DDD4C6] bg-[#FCFBF8] px-1.5 py-0.5 font-sans text-[9.5px] text-[#514A40]">
+                              Esc
+                            </kbd>{' '}
+                            to close
+                          </span>
+                        </div>
+                      )
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -463,7 +837,7 @@ export default function Header() {
                 damping: 30,
                 stiffness: 320,
               }}
-              className="fixed inset-y-0 left-0 z-[70] flex w-[86%] max-w-[360px] flex-col justify-between overflow-y-auto bg-[#F8F6F1] shadow-2xl lg:hidden"
+              className="fixed inset-y-0 left-0 z-[70] flex w-[88%] max-w-[370px] flex-col justify-between overflow-y-auto bg-[#F8F6F1] shadow-2xl lg:hidden"
             >
               <div>
                 {/* Drawer Header */}
@@ -498,23 +872,20 @@ export default function Header() {
                   </button>
                 </div>
 
-                {/* Drawer Search */}
-                <div className="px-6 pt-5">
+                {/* Drawer Live Search */}
+                <div className="px-5 pt-5">
                   <form
                     onSubmit={handleSearchSubmit}
                     className="flex items-center gap-2 border border-[#DDD4C6] bg-white px-3 py-2 focus-within:border-[#B18B50]"
                   >
-                    <Search
-                      size={16}
-                      className="shrink-0 text-[#9A7A48]"
-                    />
+                    <Search size={16} className="shrink-0 text-[#9A7A48]" />
 
                     <input
                       ref={mobileSearchRef}
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Find a fragrance..."
+                      placeholder="Find a fragrance or note..."
                       aria-label="Find a fragrance"
                       className="min-w-0 flex-1 bg-transparent text-[16px] text-[#171512] outline-none placeholder:text-[#968D80]"
                     />
@@ -534,16 +905,86 @@ export default function Header() {
                     ) : (
                       <button
                         type="submit"
-                        className="rounded-sm bg-[#F5F0E6] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#514A40] hover:bg-[#171512] hover:text-[#E8D5B2]"
+                        className="rounded-xs bg-[#F5F0E6] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#514A40] hover:bg-[#171512] hover:text-[#E8D5B2]"
                       >
                         Go
                       </button>
                     )}
                   </form>
+
+                  {/* Mobile Live Suggestions */}
+                  {searchQuery.trim() && (
+                    <div className="mt-2.5 border border-[#E6DED2] bg-[#FCFBF8] shadow-sm">
+                      {suggestions.length > 0 ? (
+                        <>
+                          <ul className="max-h-[260px] divide-y divide-[#EFE9DF] overflow-y-auto">
+                            {suggestions.slice(0, 5).map(({ product }) => (
+                              <li key={product.id}>
+                                <button
+                                  type="button"
+                                  onClick={() => openProductSuggestion(product)}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors active:bg-[#F3ECE0]"
+                                >
+                                  <div className="h-10 w-8 shrink-0 overflow-hidden border border-[#E6DED2] bg-[#EFECE6]">
+                                    {product.image && (
+                                      <img
+                                        src={product.image}
+                                        alt={product.name}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    )}
+                                  </div>
+
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate font-serif text-[14px] text-[#171512]">
+                                      <HighlightMatch
+                                        text={product.name}
+                                        query={searchQuery}
+                                      />
+                                    </p>
+                                    <p className="truncate text-[10.5px] text-[#7D715E]">
+                                      {product.scentFamily ||
+                                        product.brand ||
+                                        "Fay'sParfique"}{' '}
+                                      · {product.size || '100ml'}
+                                    </p>
+                                  </div>
+
+                                  <span className="shrink-0 text-[11.5px] font-semibold tabular-nums text-[#171512]">
+                                    {formatPrice(product.price)}
+                                  </span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+
+                          {totalMatches > 5 && (
+                            <button
+                              type="button"
+                              onClick={() => executeSearch(searchQuery)}
+                              className="flex w-full items-center justify-center gap-1.5 border-t border-[#E6DED2] bg-[#F4EFE6] py-2 text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#171512]"
+                            >
+                              <span>See all {totalMatches} matches</span>
+                              <ArrowRight size={12} />
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        !loadingCatalogue && (
+                          <p className="px-3 py-3 text-center text-[11.5px] text-[#7D715E]">
+                            No fragrances match “{searchQuery.trim()}”
+                          </p>
+                        )
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Navigation Links */}
-                <nav aria-label="Mobile menu links" className="mt-4 flex flex-col px-6">
+                <nav
+                  aria-label="Mobile menu links"
+                  className="mt-4 flex flex-col px-6"
+                >
                   {navigation.map((item, index) => (
                     <motion.div
                       key={item.name}

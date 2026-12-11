@@ -110,6 +110,7 @@ export default function TopSellers({ limit = 8 }) {
   const [isPaused, setIsPaused] = useState(false)
   const [isInteracting, setIsInteracting] = useState(false)
   const [speedMode, setSpeedMode] = useState('calm') // 'calm' | 'brisk'
+  const [isShopAllHovered, setIsShopAllHovered] = useState(false)
 
   const viewportRef = useRef(null)
   const trackRef = useRef(null)
@@ -208,6 +209,9 @@ export default function TopSellers({ limit = 8 }) {
     return null
   }
 
+  const shopAllBg = isShopAllHovered ? '#B18B50' : '#171512'
+  const shopAllFg = isShopAllHovered ? '#171512' : '#E8D5B2'
+
   return (
     <section
       aria-labelledby="top-sellers-heading"
@@ -269,11 +273,21 @@ export default function TopSellers({ limit = 8 }) {
 
             <Link
               to="/shop?sort=bestselling"
-              className="group/link inline-flex min-h-[36px] items-center gap-2 rounded-full border border-[#171512] bg-[#171512] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B2] transition-colors duration-200 hover:border-[#B18B50] hover:bg-[#B18B50] hover:text-[#171512]"
+              onMouseEnter={() => setIsShopAllHovered(true)}
+              onMouseLeave={() => setIsShopAllHovered(false)}
+              onFocus={() => setIsShopAllHovered(true)}
+              onBlur={() => setIsShopAllHovered(false)}
+              style={{
+                backgroundColor: shopAllBg,
+                borderColor: shopAllBg,
+                color: shopAllFg,
+              }}
+              className="group/link inline-flex min-h-[36px] items-center gap-2 rounded-full border px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] transition-colors duration-200"
             >
-              <span>Shop All</span>
+              <span style={{ color: shopAllFg }}>Shop All</span>
               <ArrowRight
                 size={13}
+                style={{ color: shopAllFg }}
                 className="transition-transform duration-200 group-hover/link:translate-x-0.5"
               />
             </Link>

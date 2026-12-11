@@ -345,14 +345,15 @@ const Cart = () => {
                 to find a fragrance that feels unmistakably yours.
               </p>
 
-              <Link
-                to="/shop"
-                className="inline-flex min-h-[48px] w-full max-w-[260px] items-center justify-center gap-2.5 bg-[#171512] px-6 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#E8D5B2] transition-all duration-200 hover:bg-[#B18B50] hover:text-[#171512]"
-              >
-                <Sparkles size={14} />
-                Explore Collection
-                <ArrowRight size={15} />
-              </Link>
+            <Link
+  to="/shop"
+  style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+  className="inline-flex min-h-[48px] w-full max-w-[260px] items-center justify-center gap-2.5 px-6 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] transition-all duration-200 hover:opacity-90"
+>
+  <Sparkles size={14} style={{ color: '#E8D5B2' }} />
+  <span style={{ color: '#E8D5B2' }}>Explore Collection</span>
+  <ArrowRight size={15} style={{ color: '#E8D5B2' }} />
+</Link>
             </motion.div>
           ) : (
             <div className="grid items-start gap-8 lg:grid-cols-[1fr_390px] lg:gap-10 xl:gap-14">
