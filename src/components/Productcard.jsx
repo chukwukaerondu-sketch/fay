@@ -10,9 +10,16 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { formatPrice } from '../data/mockData'
 import useCartStore from '../store/cartstore'
 import useWishlistStore from '../store/wishliststore'
+
+const formatPrice = (amount) => {
+  const numeric = Number(amount)
+  if (!Number.isFinite(numeric)) return '₦0'
+  return `₦${numeric.toLocaleString('en-NG', {
+    maximumFractionDigits: 0,
+  })}`
+}
 
 export default function ProductCard({ product }) {
   const prefersReducedMotion = useReducedMotion()
@@ -65,6 +72,7 @@ export default function ProductCard({ product }) {
 
   const productUrl = slug ? `/product/${id}/${slug}` : `/product/${id}`
   const family = scentFamily || fragranceFamily
+  const bottleSize = size || '100ml'
 
   const audienceLabel =
     {
@@ -82,6 +90,9 @@ export default function ProductCard({ product }) {
     ? Math.round(((Number(oldPrice) - Number(price)) / Number(oldPrice)) * 100)
     : null
 
+  const notesSummary =
+    Array.isArray(notes) && notes.length > 0 ? notes.slice(0, 3).join(' · ') : ''
+
   const handleAdd = (e) => {
     e.preventDefault()
     e.stopPropagation()
@@ -90,13 +101,14 @@ export default function ProductCard({ product }) {
 
     const cartProduct = {
       ...product,
-      size: product.size || '',
+      size: bottleSize,
+      selectedSize: product.selectedSize || bottleSize,
     }
 
     addToCart(cartProduct, 1)
     setAdded(true)
 
-    toast.success(`${name}${size ? ` (${size})` : ''} added to your bag`)
+    toast.success(`${name} (${bottleSize}) added to your bag`)
 
     if (timerRef.current) {
       clearTimeout(timerRef.current)
@@ -146,10 +158,10 @@ export default function ProductCard({ product }) {
         duration: 0.4,
         ease: [0.22, 1, 0.36, 1],
       }}
-      className="group relative flex min-w-0 flex-col rounded-xs border border-[#E5DEC9] bg-[#FCFBF8] transition-all duration-300 hover:-translate-y-0.5 hover:border-[#B18B50] hover:shadow-[0_18px_40px_-20px_rgba(23,21,18,0.2)]"
+      className="group relative flex h-full min-w-0 flex-col rounded-xs border border-[#E5DEC9] bg-[#FCFBF8] transition-all duration-300 hover:-translate-y-0.5 hover:border-[#B18B50] hover:shadow-[0_18px_40px_-20px_rgba(23,21,18,0.2)]"
     >
-      {/* Product Image */}
-      <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#EFECE4]">
+      {/* Product Image (fixed 4:5 aspect ratio) */}
+      <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-[#EFECE4]">
         <Link
           to={productUrl}
           className="block h-full w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#B18B50]"
@@ -157,9 +169,7 @@ export default function ProductCard({ product }) {
           {image && !imgError ? (
             <img
               src={image}
-              alt={`${name}${concentration ? ` - ${concentration}` : ''}${
-                size ? ` - ${size}` : ''
-              }`}
+              alt={`${name}${concentration ? ` - ${concentration}` : ''} - ${bottleSize}`}
               loading="lazy"
               onError={() => setImgError(true)}
               className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
@@ -175,7 +185,6 @@ export default function ProductCard({ product }) {
             </div>
           )}
 
-          {/* Subtle bottom gradient for family tag readability */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#110F0C]/65 via-[#110F0C]/15 to-transparent"
@@ -246,7 +255,7 @@ export default function ProductCard({ product }) {
       <div className="flex flex-1 flex-col justify-between p-3.5 sm:p-4.5">
         <div>
           {/* Brand & Rating */}
-          <div className="flex items-center justify-between gap-2 text-[9.5px]">
+          <div className="flex min-h-[16px] items-center justify-between gap-2 text-[9.5px]">
             <span className="truncate font-semibold uppercase tracking-[0.18em] text-[#8C6A32]">
               {brand || "Fay'sParfique"}
             </span>
@@ -279,55 +288,64 @@ export default function ProductCard({ product }) {
             </h3>
           </Link>
 
-          {/* Audience + Concentration & Size */}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#6D6457]">
+          {/* Fixed-height Audience + Concentration & Size Slot */}
+          <div className="mt-1.5 flex min-h-[18px] flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#6D6457]">
             {audienceLabel && (
               <span className="text-[9px] font-semibold uppercase tracking-[0.15em] text-[#A18454]">
                 {audienceLabel}
               </span>
             )}
 
-            {audienceLabel && (concentration || size) && (
-              <span className="text-[#CFC4B0]">•</span>
-            )}
+            {audienceLabel && <span className="text-[#CFC4B0]">•</span>}
 
-            {(concentration || size) && (
-              <span className="truncate font-medium">
-                {concentration}
-                {concentration && size && (
+            <span className="truncate font-medium">
+              {concentration && (
+                <>
+                  {concentration}
                   <span className="mx-1 text-[#B18B50]">·</span>
-                )}
-                {size && <span className="uppercase">{size}</span>}
+                </>
+              )}
+              <span className="uppercase">{bottleSize}</span>
+            </span>
+          </div>
+
+          {/* Fixed-height Notes Slot so missing notes never shift card height */}
+          <div className="mt-2 flex h-[20px] items-center">
+            {notesSummary ? (
+              <p className="line-clamp-1 font-serif text-[12px] italic text-[#554D42]">
+                <span className="mr-1.5 not-italic font-sans text-[8.5px] font-semibold uppercase tracking-[0.16em] text-[#8C6A32]">
+                  Notes:
+                </span>
+                {notesSummary}
+              </p>
+            ) : (
+              <span className="truncate text-[10.5px] text-[#9B9285]">
+                Signature fragrance edit
               </span>
             )}
           </div>
-
-          {/* Fragrance Notes */}
-          {Array.isArray(notes) && notes.length > 0 && (
-            <p className="mt-2.5 line-clamp-1 font-serif text-[12px] italic text-[#554D42]">
-              <span className="mr-1.5 not-italic font-sans text-[8.5px] font-semibold uppercase tracking-[0.16em] text-[#8C6A32]">
-                Notes:
-              </span>
-              {notes.slice(0, 3).join(' · ')}
-            </p>
-          )}
         </div>
 
-        {/* Price & Actions */}
+        {/* Anchored Bottom Price & Add to Bag CTA */}
         <div className="mt-4 border-t border-[#ECE4D5] pt-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex min-h-[38px] items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-1.5">
-                <p className="text-[15px] font-semibold tabular-nums tracking-tight text-[#171512] sm:text-[16.5px]">
-                  {formatPrice(price)}
-                </p>
+              <p className="text-[15px] font-semibold tabular-nums tracking-tight text-[#171512] sm:text-[16.5px]">
+                {formatPrice(price)}
+              </p>
 
-                {hasDiscount && (
-                  <p className="text-[11px] tabular-nums text-[#8E8477] line-through">
-                    {formatPrice(oldPrice)}
-                  </p>
-                )}
-              </div>
+              {hasDiscount ? (
+                <p className="mt-0.5 text-[11px] tabular-nums text-[#8E8477] line-through">
+                  {formatPrice(oldPrice)}
+                </p>
+              ) : (
+                <p
+                  aria-hidden="true"
+                  className="mt-0.5 text-[11px] opacity-0 select-none"
+                >
+                   
+                </p>
+              )}
             </div>
 
             <Link
@@ -359,7 +377,7 @@ export default function ProductCard({ product }) {
                     ? '#C5A46D'
                     : '#171512',
             }}
-            className="mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xs border px-3 text-[9.5px] font-semibold uppercase tracking-[0.18em] transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed sm:text-[10px]"
+            className="mt-3 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xs border px-3 text-[9.5px] font-semibold uppercase tracking-[0.18em] transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed sm:text-[10px]"
           >
             {added ? (
               <>

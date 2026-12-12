@@ -22,7 +22,7 @@ import { formatPrice } from '../utils/formatPrice'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const ITEMS_PER_PAGE = 20
-const DEFAULT_MAX_PRICE = 60000
+const DEFAULT_MAX_PRICE = 300000
 
 const sortOptions = [
   { value: 'featured', label: 'Featured' },

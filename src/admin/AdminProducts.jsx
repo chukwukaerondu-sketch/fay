@@ -23,14 +23,24 @@ import {
 import { toast } from 'sonner'
 
 import { useAdminAuth } from '../context/AdminAuthContext'
-import { scentFamilies, formatPrice } from '../data/mockData'
 
 const API_URL = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 
 const DEFAULT_IMAGE =
   'https://images.unsplash.com/photo-1594035910387-fea47794261f?w=800&q=85'
 
-const FAMILY_OPTIONS = scentFamilies.filter((family) => family !== 'All')
+const BASE_SCENT_FAMILIES = [
+  'Oud & Oriental',
+  'Woody',
+  'Floral',
+  'Fresh Aquatic',
+  'Citrus',
+  'Amber & Spicy',
+  'Gourmand',
+  'Fruity',
+  'Aromatic',
+  'Musk & Powdery',
+]
 
 const DEFAULT_PRODUCT_TYPES = [
   'Perfume',
@@ -52,11 +62,19 @@ const CONCENTRATION_OPTIONS = [
   'Not Applicable',
 ]
 
+const formatPrice = (amount) => {
+  const numeric = Number(amount)
+  if (!Number.isFinite(numeric)) return '₦0'
+  return `₦${numeric.toLocaleString('en-NG', {
+    maximumFractionDigits: 0,
+  })}`
+}
+
 const emptyProduct = {
   name: '',
   brand: '',
   categories: [],
-  scentFamily: FAMILY_OPTIONS[0] || 'Oud & Oriental',
+  scentFamily: '',
   size: '100ml',
   concentration: 'Eau de Parfum',
   price: '',
@@ -104,9 +122,9 @@ async function productApiRequest(endpoint, token, options = {}) {
   if (!response.ok || result?.success === false) {
     throw new Error(
       result?.message ||
-      result?.data?.message ||
-      result?.code ||
-      'The request failed. Please try again.'
+        result?.data?.message ||
+        result?.code ||
+        'The request failed. Please try again.'
     )
   }
 
@@ -143,14 +161,16 @@ function normalizeCategory(category) {
       id: null,
       name: category,
       slug: category,
+      type: 'Audience',
       active: true,
     }
   }
 
   return {
-    id: Number(category.id) || null,
-    name: category.name || category.slug || '',
-    slug: category.slug || '',
+    id: category.id ?? null,
+    name: String(category.name || category.slug || '').trim(),
+    slug: String(category.slug || '').trim(),
+    type: category.type || 'Audience',
     active: category.active !== false,
     count: Number(category.count || 0),
     description: category.description || '',
@@ -181,7 +201,7 @@ function normalizeProduct(product) {
       product.oldPrice !== ''
         ? Number(product.oldPrice)
         : null,
-    size: product.size || '',
+    size: product.size || '100ml',
     concentration: product.concentration || '',
     description: product.description || '',
     notes: Array.isArray(product.notes) ? product.notes : [],
@@ -273,10 +293,43 @@ export default function AdminProducts() {
   const [isAddBtnHovered, setIsAddBtnHovered] = useState(false)
   const [isSubmitBtnHovered, setIsSubmitBtnHovered] = useState(false)
 
-  const activeCategories = useMemo(
-    () => categories.filter((category) => category.active),
+  // Audience / Product Type categories (excludes Fragrance family records)
+  const productTypeCategories = useMemo(
+    () => categories.filter((category) => category.type !== 'Fragrance'),
     [categories]
   )
+
+  const activeCategories = useMemo(
+    () => productTypeCategories.filter((category) => category.active),
+    [productTypeCategories]
+  )
+
+  // Complete merged Scent Families list from API + existing products + standard perfumery families
+  const scentFamilyOptions = useMemo(() => {
+    const seen = new Map()
+
+    const addFamily = (rawName) => {
+      const name = String(rawName || '').trim()
+      if (!name || name.toLowerCase() === 'all') return
+      const key = name.toLowerCase()
+      if (!seen.has(key)) {
+        seen.set(key, name)
+      }
+    }
+
+    // 1. Live Fragrance Families from /categories API
+    categories
+      .filter((cat) => cat.type === 'Fragrance' && cat.active !== false)
+      .forEach((cat) => addFamily(cat.name))
+
+    // 2. Any Scent Families already assigned on existing products
+    products.forEach((product) => addFamily(product.scentFamily))
+
+    // 3. Standard perfumery families so the dropdown always has complete choices
+    BASE_SCENT_FAMILIES.forEach((family) => addFamily(family))
+
+    return Array.from(seen.values())
+  }, [categories, products])
 
   const loadProducts = useCallback(async () => {
     if (!admin?.token) {
@@ -311,7 +364,6 @@ export default function AdminProducts() {
           }
         }
 
-        // Stop if backend returned fewer than 100 items or no new IDs
         if (batch.length < 100 || addedInBatch === 0) break
         page++
       }
@@ -338,7 +390,7 @@ export default function AdminProducts() {
 
       const loaded = extractCategories(result)
         .map(normalizeCategory)
-        .filter((category) => category.slug)
+        .filter((category) => category.name)
 
       setCategories(loaded)
     } catch (error) {
@@ -404,20 +456,16 @@ export default function AdminProducts() {
         product.name.toLowerCase().includes(q) ||
         product.brand.toLowerCase().includes(q) ||
         product.scentFamily.toLowerCase().includes(q) ||
-        product.notes.some((note) =>
-          String(note).toLowerCase().includes(q)
-        ) ||
+        product.notes.some((note) => String(note).toLowerCase().includes(q)) ||
         product.categories.some((category) =>
           String(category).toLowerCase().includes(q)
         )
 
       const matchesCategory =
-        categoryFilter === 'All' ||
-        product.categories.includes(categoryFilter)
+        categoryFilter === 'All' || product.categories.includes(categoryFilter)
 
       const matchesFamily =
-        familyFilter === 'All' ||
-        product.scentFamily === familyFilter
+        familyFilter === 'All' || product.scentFamily === familyFilter
 
       const matchesStock =
         stockFilter === 'All' ||
@@ -454,16 +502,11 @@ export default function AdminProducts() {
     [filteredProducts, startIndex, pageSize]
   )
 
-  const formatProductPrice = (price) => {
-    if (typeof formatPrice === 'function') return formatPrice(price)
-    return `₦${Number(price || 0).toLocaleString('en-NG')}`
-  }
-
   const getCategoryNames = (product) => {
     if (product.categoryNames?.length) return product.categoryNames
 
     return product.categories.map((slug) => {
-      const category = categories.find((item) => item.slug === slug)
+      const category = productTypeCategories.find((item) => item.slug === slug)
       return category?.name || slug
     })
   }
@@ -491,6 +534,7 @@ export default function AdminProducts() {
     setEditingProduct(null)
     setForm({
       ...emptyProduct,
+      scentFamily: scentFamilyOptions[0] || '',
       categories: [],
     })
     setModalOpen(true)
@@ -597,6 +641,7 @@ export default function AdminProducts() {
         method: 'POST',
         body: JSON.stringify({
           name,
+          type: 'Audience',
           description: '',
           active: true,
         }),
@@ -632,7 +677,11 @@ export default function AdminProducts() {
       return
     }
 
-    if (form.price === '' || !Number.isFinite(Number(form.price)) || Number(form.price) < 0) {
+    if (
+      form.price === '' ||
+      !Number.isFinite(Number(form.price)) ||
+      Number(form.price) < 0
+    ) {
       toast.error('Enter a valid product price.')
       return
     }
@@ -664,6 +713,7 @@ export default function AdminProducts() {
     const productData = {
       name: form.name.trim(),
       brand: form.brand.trim(),
+      category: form.categories[0],
       categories: form.categories,
       scentFamily: form.scentFamily,
       price: numericPrice,
@@ -671,7 +721,7 @@ export default function AdminProducts() {
         numericOldPrice !== null && numericOldPrice > numericPrice
           ? numericOldPrice
           : null,
-      size: form.size,
+      size: form.size || '100ml',
       concentration: form.concentration,
       description: form.description,
       notes: parsedNotes,
@@ -774,7 +824,7 @@ export default function AdminProducts() {
       })
 
       setProducts((current) =>
-        current.map((item) => item.id === id ? updatedProduct : item)
+        current.map((item) => (item.id === id ? updatedProduct : item))
       )
 
       setPreviewProduct((current) =>
@@ -782,7 +832,9 @@ export default function AdminProducts() {
       )
 
       toast.success(
-        newStockStatus ? 'Product marked as available.' : 'Product marked out of stock.'
+        newStockStatus
+          ? 'Product marked as available.'
+          : 'Product marked out of stock.'
       )
     } catch (error) {
       toast.error(error.message)
@@ -809,7 +861,7 @@ export default function AdminProducts() {
       })
 
       setProducts((current) => current.filter((product) => product.id !== id))
-      setPreviewProduct((current) => current?.id === id ? null : current)
+      setPreviewProduct((current) => (current?.id === id ? null : current))
 
       toast.success('Product deleted successfully.')
     } catch (error) {
@@ -865,7 +917,6 @@ export default function AdminProducts() {
 
   return (
     <div className="space-y-6 overflow-x-clip bg-[#F8F6F1] p-3.5 pb-14 font-sans text-[#171512] antialiased sm:space-y-7 sm:p-6 lg:p-8">
-
       {/* Page Header */}
       <div className="flex flex-col justify-between gap-4 border-b border-[#E6DFD1] pb-5 sm:flex-row sm:items-end sm:pb-6">
         <div className="min-w-0">
@@ -895,7 +946,9 @@ export default function AdminProducts() {
           >
             <RefreshCw
               size={14}
-              className={loadingProducts || loadingCategories ? 'animate-spin' : ''}
+              className={
+                loadingProducts || loadingCategories ? 'animate-spin' : ''
+              }
             />
             Refresh
           </button>
@@ -913,8 +966,13 @@ export default function AdminProducts() {
             }}
             className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-sm px-5 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-colors duration-200 sm:min-h-[42px] sm:flex-initial"
           >
-            <Plus size={15} />
-            Add Product
+            <Plus
+              size={15}
+              style={{ color: isAddBtnHovered ? '#171512' : '#E8D5B2' }}
+            />
+            <span style={{ color: isAddBtnHovered ? '#171512' : '#E8D5B2' }}>
+              Add Product
+            </span>
           </button>
         </div>
       </div>
@@ -935,7 +993,11 @@ export default function AdminProducts() {
           value={activeCount}
           note="In Stock"
           active={stockFilter === 'Available'}
-          onClick={() => setStockFilter((prev) => prev === 'Available' ? 'All' : 'Available')}
+          onClick={() =>
+            setStockFilter((prev) =>
+              prev === 'Available' ? 'All' : 'Available'
+            )
+          }
         />
         <StatCard
           icon={AlertTriangle}
@@ -943,7 +1005,11 @@ export default function AdminProducts() {
           value={outOfStockCount}
           note="Restock"
           active={stockFilter === 'Out of stock'}
-          onClick={() => setStockFilter((prev) => prev === 'Out of stock' ? 'All' : 'Out of stock')}
+          onClick={() =>
+            setStockFilter((prev) =>
+              prev === 'Out of stock' ? 'All' : 'Out of stock'
+            )
+          }
         />
         <StatCard
           icon={Layers3}
@@ -951,13 +1017,14 @@ export default function AdminProducts() {
           value={featuredCount}
           note="Spotlight"
           active={stockFilter === 'Featured'}
-          onClick={() => setStockFilter((prev) => prev === 'Featured' ? 'All' : 'Featured')}
+          onClick={() =>
+            setStockFilter((prev) => (prev === 'Featured' ? 'All' : 'Featured'))
+          }
         />
       </div>
 
       {/* Catalogue */}
       <div className="rounded-sm border border-[#E6DFD1] bg-[#FCFBF8]">
-
         {/* Toolbar */}
         <div className="flex flex-col gap-3.5 border-b border-[#EAE4DA] p-4 sm:p-5">
           <div>
@@ -985,7 +1052,10 @@ export default function AdminProducts() {
             </div>
 
             <div className="relative">
-              <Tag size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7A48]" />
+              <Tag
+                size={13}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7A48]"
+              />
               <select
                 value={categoryFilter}
                 onChange={(event) => setCategoryFilter(event.target.value)}
@@ -993,17 +1063,23 @@ export default function AdminProducts() {
                 className="h-10 w-full appearance-none rounded-sm border border-[#E2DACB] bg-[#F8F6F1] pl-8 pr-8 text-[11.5px] text-[#4B4339] outline-none focus:border-[#B18B50]"
               >
                 <option value="All">All product types</option>
-                {categories.map((category) => (
+                {productTypeCategories.map((category) => (
                   <option key={category.slug} value={category.slug}>
                     {category.name}
                   </option>
                 ))}
               </select>
-              <ChevronDown size={13} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E8375]" />
+              <ChevronDown
+                size={13}
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E8375]"
+              />
             </div>
 
             <div className="relative">
-              <Filter size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7A48]" />
+              <Filter
+                size={13}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7A48]"
+              />
               <select
                 value={familyFilter}
                 onChange={(event) => setFamilyFilter(event.target.value)}
@@ -1011,11 +1087,16 @@ export default function AdminProducts() {
                 className="h-10 w-full appearance-none rounded-sm border border-[#E2DACB] bg-[#F8F6F1] pl-8 pr-8 text-[11.5px] text-[#4B4339] outline-none focus:border-[#B18B50]"
               >
                 <option value="All">All scent families</option>
-                {FAMILY_OPTIONS.map((family) => (
-                  <option key={family} value={family}>{family}</option>
+                {scentFamilyOptions.map((family) => (
+                  <option key={family} value={family}>
+                    {family}
+                  </option>
                 ))}
               </select>
-              <ChevronDown size={13} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E8375]" />
+              <ChevronDown
+                size={13}
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E8375]"
+              />
             </div>
 
             <select
@@ -1070,12 +1151,17 @@ export default function AdminProducts() {
         {!loadingProducts && productsError && (
           <div className="px-4 py-12 text-center">
             <AlertTriangle className="mx-auto text-red-500" size={26} />
-            <p className="mt-3 font-serif text-lg text-[#171512]">Could not load products</p>
-            <p className="mt-1 text-[11.5px] text-[#6E665B]">{productsError}</p>
+            <p className="mt-3 font-serif text-lg text-[#171512]">
+              Could not load products
+            </p>
+            <p className="mt-1 text-[11.5px] text-[#6E665B]">
+              {productsError}
+            </p>
             <button
               type="button"
               onClick={loadProducts}
-              className="mt-4 rounded-sm bg-[#171512] px-5 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-[#E8D5B2]"
+              style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+              className="mt-4 rounded-sm px-5 py-2.5 text-[10px] font-semibold uppercase tracking-wider"
             >
               Try again
             </button>
@@ -1114,7 +1200,9 @@ export default function AdminProducts() {
                         <div className="relative shrink-0">
                           <button
                             type="button"
-                            onClick={() => setMenuId(isMenuOpen ? null : product.id)}
+                            onClick={() =>
+                              setMenuId(isMenuOpen ? null : product.id)
+                            }
                             aria-label={`More actions for ${product.name}`}
                             className="flex h-9 w-9 items-center justify-center rounded-sm border border-[#E6DFD1] bg-[#F8F6F1] text-[#5C5347]"
                           >
@@ -1126,14 +1214,16 @@ export default function AdminProducts() {
 
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
                         <span className="text-[12.5px] font-semibold tabular-nums text-[#171512]">
-                          {formatProductPrice(product.price)}
+                          {formatPrice(product.price)}
                         </span>
 
                         <button
                           type="button"
                           onClick={() => toggleStockStatus(product.id)}
                           className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[9.5px] font-medium ${
-                            product.inStock ? STATUS_STYLES.Available : STATUS_STYLES['Out of stock']
+                            product.inStock
+                              ? STATUS_STYLES.Available
+                              : STATUS_STYLES['Out of stock']
                           }`}
                         >
                           {product.inStock ? 'Available' : 'Out of stock'}
@@ -1160,7 +1250,9 @@ export default function AdminProducts() {
                       <p className="truncate">
                         {productCategories.join(', ') || 'Uncategorised'}
                       </p>
-                      <p className="mt-1 truncate">{product.scentFamily || 'No scent family'}</p>
+                      <p className="mt-1 truncate">
+                        {product.scentFamily || 'No scent family'}
+                      </p>
                     </div>
 
                     <button
@@ -1179,7 +1271,9 @@ export default function AdminProducts() {
             {paginatedProducts.length === 0 && (
               <div className="px-4 py-14 text-center">
                 <Package className="mx-auto text-[#C8B99F]" size={28} />
-                <p className="mt-3 font-serif text-lg text-[#171512]">No products found</p>
+                <p className="mt-3 font-serif text-lg text-[#171512]">
+                  No products found
+                </p>
                 <p className="mt-1 text-[11.5px] text-[#6E665B]">
                   Try clearing a filter or add a new product.
                 </p>
@@ -1207,7 +1301,10 @@ export default function AdminProducts() {
 
               <tbody className="divide-y divide-[#F2EDE4]">
                 {paginatedProducts.map((product) => (
-                  <tr key={product.id} className="transition-colors hover:bg-[#FAF8F3]">
+                  <tr
+                    key={product.id}
+                    className="transition-colors hover:bg-[#FAF8F3]"
+                  >
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-3.5">
                         <img
@@ -1221,7 +1318,8 @@ export default function AdminProducts() {
                             {product.name}
                           </p>
                           <p className="mt-0.5 truncate text-[11px] text-[#6E665B]">
-                            {product.brand || 'No brand'}{product.size ? ` · ${product.size}` : ''}
+                            {product.brand || 'No brand'}
+                            {product.size ? ` · ${product.size}` : ''}
                           </p>
                         </div>
                       </div>
@@ -1239,11 +1337,11 @@ export default function AdminProducts() {
 
                     <td className="px-5 py-3.5">
                       <p className="text-[12px] font-semibold tabular-nums text-[#171512]">
-                        {formatProductPrice(product.price)}
+                        {formatPrice(product.price)}
                       </p>
                       {product.oldPrice && product.oldPrice > product.price && (
                         <p className="text-[10.5px] tabular-nums text-[#9C907E] line-through">
-                          {formatProductPrice(product.oldPrice)}
+                          {formatPrice(product.oldPrice)}
                         </p>
                       )}
                     </td>
@@ -1254,7 +1352,9 @@ export default function AdminProducts() {
                         onClick={() => toggleStockStatus(product.id)}
                         title="Click to toggle stock status"
                         className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-medium transition-opacity hover:opacity-85 ${
-                          product.inStock ? STATUS_STYLES.Available : STATUS_STYLES['Out of stock']
+                          product.inStock
+                            ? STATUS_STYLES.Available
+                            : STATUS_STYLES['Out of stock']
                         }`}
                       >
                         {product.inStock ? 'Available' : 'Out of stock'}
@@ -1262,11 +1362,13 @@ export default function AdminProducts() {
                     </td>
 
                     <td className="px-5 py-3.5">
-                      <span className={`rounded-full border px-2.5 py-1 text-[10px] ${
-                        product.status === 'publish'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                          : 'border-amber-200 bg-amber-50 text-amber-800'
-                      }`}>
+                      <span
+                        className={`rounded-full border px-2.5 py-1 text-[10px] ${
+                          product.status === 'publish'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                        }`}
+                      >
                         {STATUS_LABELS[product.status] || product.status}
                       </span>
                     </td>
@@ -1293,7 +1395,9 @@ export default function AdminProducts() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setMenuId(menuId === product.id ? null : product.id)}
+                          onClick={() =>
+                            setMenuId(menuId === product.id ? null : product.id)
+                          }
                           aria-label={`More actions for ${product.name}`}
                           className="rounded-sm p-2 text-[#6E665B] hover:bg-[#EFEAE0] hover:text-[#171512]"
                         >
@@ -1309,7 +1413,9 @@ export default function AdminProducts() {
                   <tr>
                     <td colSpan="8" className="px-5 py-16 text-center">
                       <Package className="mx-auto text-[#C8B99F]" size={28} />
-                      <p className="mt-3 font-serif text-lg text-[#171512]">No products found</p>
+                      <p className="mt-3 font-serif text-lg text-[#171512]">
+                        No products found
+                      </p>
                       <p className="mt-1 text-[11.5px] text-[#6E665B]">
                         Try clearing a filter or add a new product.
                       </p>
@@ -1365,7 +1471,9 @@ export default function AdminProducts() {
 
               <button
                 type="button"
-                onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                onClick={() =>
+                  setCurrentPage((prev) => Math.min(totalPages, prev + 1))
+                }
                 disabled={safePage >= totalPages}
                 className="h-8 rounded-sm border border-[#E2DACB] bg-[#FCFBF8] px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4B4339] hover:border-[#B18B50] disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -1385,7 +1493,9 @@ export default function AdminProducts() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2 }}
+              transition={
+                prefersReducedMotion ? { duration: 0 } : { duration: 0.2 }
+              }
               onClick={() => setPreviewProduct(null)}
               className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px]"
               aria-label="Close product preview"
@@ -1395,7 +1505,11 @@ export default function AdminProducts() {
               initial={prefersReducedMotion ? false : { x: '100%' }}
               animate={{ x: 0 }}
               exit={prefersReducedMotion ? undefined : { x: '100%' }}
-              transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', damping: 30, stiffness: 260 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: 'spring', damping: 30, stiffness: 260 }
+              }
               className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-[#E6DFD1] bg-[#FCFBF8] text-[#171512] shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-[#EAE4DA] bg-[#FFFEFC] px-5 py-4 sm:px-6 sm:py-5">
@@ -1432,11 +1546,12 @@ export default function AdminProducts() {
                       {previewProduct.brand || 'No brand'}
                     </p>
                     <p className="mt-0.5 text-[12px] text-[#6E665B]">
-                      {previewProduct.concentration || '—'} · {previewProduct.size || '—'}
+                      {previewProduct.concentration || '—'} ·{' '}
+                      {previewProduct.size || '100ml'}
                     </p>
                   </div>
                   <p className="shrink-0 font-serif text-2xl tabular-nums text-[#171512]">
-                    {formatProductPrice(previewProduct.price)}
+                    {formatPrice(previewProduct.price)}
                   </p>
                 </div>
 
@@ -1446,7 +1561,10 @@ export default function AdminProducts() {
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {getCategoryNames(previewProduct).map((name) => (
-                      <span key={name} className="rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-2.5 py-1 text-[11px] text-[#4B4339]">
+                      <span
+                        key={name}
+                        className="rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-2.5 py-1 text-[11px] text-[#4B4339]"
+                      >
                         {name}
                       </span>
                     ))}
@@ -1455,17 +1573,27 @@ export default function AdminProducts() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-sm border border-[#E6DFD1] bg-[#F8F6F1] p-3">
-                    <p className="text-[9px] font-semibold uppercase tracking-wider text-[#8E8375]">Scent Family</p>
-                    <p className="mt-1 text-[12px] text-[#171512]">{previewProduct.scentFamily || '—'}</p>
+                    <p className="text-[9px] font-semibold uppercase tracking-wider text-[#8E8375]">
+                      Scent Family
+                    </p>
+                    <p className="mt-1 text-[12px] text-[#171512]">
+                      {previewProduct.scentFamily || '—'}
+                    </p>
                   </div>
                   <div className="rounded-sm border border-[#E6DFD1] bg-[#F8F6F1] p-3">
-                    <p className="text-[9px] font-semibold uppercase tracking-wider text-[#8E8375]">Publication</p>
-                    <p className="mt-1 text-[12px] text-[#171512]">{STATUS_LABELS[previewProduct.status] || previewProduct.status}</p>
+                    <p className="text-[9px] font-semibold uppercase tracking-wider text-[#8E8375]">
+                      Publication
+                    </p>
+                    <p className="mt-1 text-[12px] text-[#171512]">
+                      {STATUS_LABELS[previewProduct.status] ||
+                        previewProduct.status}
+                    </p>
                   </div>
                 </div>
 
                 <p className="text-[12.5px] leading-relaxed text-[#5C5347]">
-                  {previewProduct.description || 'No product description has been added.'}
+                  {previewProduct.description ||
+                    'No product description has been added.'}
                 </p>
 
                 {previewProduct.notes?.length > 0 && (
@@ -1475,7 +1603,10 @@ export default function AdminProducts() {
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {previewProduct.notes.map((note) => (
-                        <span key={note} className="rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-2.5 py-1 text-[11px] text-[#4B4339]">
+                        <span
+                          key={note}
+                          className="rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-2.5 py-1 text-[11px] text-[#4B4339]"
+                        >
                           {note}
                         </span>
                       ))}
@@ -1484,10 +1615,28 @@ export default function AdminProducts() {
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  {previewProduct.featured && <span className="rounded-full bg-[#F4EFE4] px-3 py-1 text-[10px] text-[#9A7A48]">Featured</span>}
-                  {previewProduct.bestseller && <span className="rounded-full bg-[#F4EFE4] px-3 py-1 text-[10px] text-[#9A7A48]">Bestseller</span>}
-                  {previewProduct.isNew && <span className="rounded-full bg-[#F4EFE4] px-3 py-1 text-[10px] text-[#9A7A48]">New Arrival</span>}
-                  <span className={`rounded-full px-3 py-1 text-[10px] ${previewProduct.inStock ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+                  {previewProduct.featured && (
+                    <span className="rounded-full bg-[#F4EFE4] px-3 py-1 text-[10px] text-[#9A7A48]">
+                      Featured
+                    </span>
+                  )}
+                  {previewProduct.bestseller && (
+                    <span className="rounded-full bg-[#F4EFE4] px-3 py-1 text-[10px] text-[#9A7A48]">
+                      Bestseller
+                    </span>
+                  )}
+                  {previewProduct.isNew && (
+                    <span className="rounded-full bg-[#F4EFE4] px-3 py-1 text-[10px] text-[#9A7A48]">
+                      New Arrival
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-full px-3 py-1 text-[10px] ${
+                      previewProduct.inStock
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
                     {previewProduct.inStock ? 'In Stock' : 'Out of Stock'}
                   </span>
                 </div>
@@ -1501,10 +1650,11 @@ export default function AdminProducts() {
                     setPreviewProduct(null)
                     openEditModal(target)
                   }}
-                  className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-sm bg-[#171512] text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B2] hover:bg-[#B18B50] hover:text-[#171512]"
+                  style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+                  className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-sm text-[10.5px] font-semibold uppercase tracking-[0.16em] hover:opacity-90"
                 >
-                  <Pencil size={13} />
-                  Edit Product
+                  <Pencil size={13} style={{ color: '#E8D5B2' }} />
+                  <span style={{ color: '#E8D5B2' }}>Edit Product</span>
                 </button>
               </div>
             </motion.aside>
@@ -1546,7 +1696,6 @@ export default function AdminProducts() {
 
               <form onSubmit={handleSubmit} className="space-y-5 p-4 sm:p-6">
                 <div className="grid gap-4 sm:grid-cols-2">
-
                   {/* Product Name */}
                   <div className="sm:col-span-2">
                     <FieldLabel htmlFor="prod-name">Product Name</FieldLabel>
@@ -1554,7 +1703,9 @@ export default function AdminProducts() {
                       id="prod-name"
                       required
                       value={form.name}
-                      onChange={(event) => updateField('name', event.target.value)}
+                      onChange={(event) =>
+                        updateField('name', event.target.value)
+                      }
                       placeholder="e.g. Velvet Oud Supreme"
                       className={inputClass()}
                     />
@@ -1562,11 +1713,15 @@ export default function AdminProducts() {
 
                   {/* Brand */}
                   <div>
-                    <FieldLabel htmlFor="prod-brand">Brand / Collection</FieldLabel>
+                    <FieldLabel htmlFor="prod-brand">
+                      Brand / Collection
+                    </FieldLabel>
                     <input
                       id="prod-brand"
                       value={form.brand}
-                      onChange={(event) => updateField('brand', event.target.value)}
+                      onChange={(event) =>
+                        updateField('brand', event.target.value)
+                      }
                       placeholder="e.g. Lattafa"
                       className={inputClass()}
                     />
@@ -1574,7 +1729,9 @@ export default function AdminProducts() {
 
                   {/* Price */}
                   <div>
-                    <FieldLabel htmlFor="prod-price">Selling Price (₦)</FieldLabel>
+                    <FieldLabel htmlFor="prod-price">
+                      Selling Price (₦)
+                    </FieldLabel>
                     <input
                       id="prod-price"
                       required
@@ -1582,7 +1739,9 @@ export default function AdminProducts() {
                       min="0"
                       step="0.01"
                       value={form.price}
-                      onChange={(event) => updateField('price', event.target.value)}
+                      onChange={(event) =>
+                        updateField('price', event.target.value)
+                      }
                       placeholder="35000"
                       className={inputClass()}
                     />
@@ -1590,14 +1749,18 @@ export default function AdminProducts() {
 
                   {/* Old Price */}
                   <div>
-                    <FieldLabel htmlFor="prod-old-price">Previous Price (₦)</FieldLabel>
+                    <FieldLabel htmlFor="prod-old-price">
+                      Previous Price (₦)
+                    </FieldLabel>
                     <input
                       id="prod-old-price"
                       type="number"
                       min="0"
                       step="0.01"
                       value={form.oldPrice}
-                      onChange={(event) => updateField('oldPrice', event.target.value)}
+                      onChange={(event) =>
+                        updateField('oldPrice', event.target.value)
+                      }
                       placeholder="Optional"
                       className={inputClass()}
                     />
@@ -1605,11 +1768,15 @@ export default function AdminProducts() {
 
                   {/* Product Status */}
                   <div>
-                    <FieldLabel htmlFor="prod-status">Publication Status</FieldLabel>
+                    <FieldLabel htmlFor="prod-status">
+                      Publication Status
+                    </FieldLabel>
                     <select
                       id="prod-status"
                       value={form.status}
-                      onChange={(event) => updateField('status', event.target.value)}
+                      onChange={(event) =>
+                        updateField('status', event.target.value)
+                      }
                       className={inputClass()}
                     >
                       <option value="publish">Published</option>
@@ -1665,11 +1832,14 @@ export default function AdminProducts() {
                     </div>
 
                     {loadingCategories && (
-                      <p className="mt-2 text-[10px] text-[#8E8375]">Loading categories...</p>
+                      <p className="mt-2 text-[10px] text-[#8E8375]">
+                        Loading categories...
+                      </p>
                     )}
                     {!loadingCategories && activeCategories.length === 0 && (
                       <p className="mt-2 text-[10px] text-amber-700">
-                        Default product types are displayed. Refresh categories if they are not appearing in WooCommerce.
+                        Default product types are displayed. Refresh categories
+                        if they are not appearing in WooCommerce.
                       </p>
                     )}
                   </div>
@@ -1683,18 +1853,28 @@ export default function AdminProducts() {
                       <div className="flex gap-2">
                         <input
                           value={newCategoryName}
-                          onChange={(event) => setNewCategoryName(event.target.value)}
+                          onChange={(event) =>
+                            setNewCategoryName(event.target.value)
+                          }
                           placeholder="e.g. Perfume Oils"
                           className="h-10 min-w-0 flex-1 rounded-sm border border-[#E2DACB] bg-[#FCFBF8] px-3 text-base outline-none focus:border-[#B18B50] sm:text-[12px]"
                         />
                         <button
                           type="button"
                           onClick={handleCreateCategory}
-                          disabled={creatingCategory || !newCategoryName.trim()}
-                          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-sm bg-[#171512] px-3 text-[9.5px] font-semibold uppercase tracking-wider text-[#E8D5B2] disabled:opacity-50"
+                          disabled={
+                            creatingCategory || !newCategoryName.trim()
+                          }
+                          style={{
+                            backgroundColor: '#171512',
+                            color: '#E8D5B2',
+                          }}
+                          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-sm px-3 text-[9.5px] font-semibold uppercase tracking-wider disabled:opacity-50"
                         >
-                          <Plus size={13} />
-                          {creatingCategory ? 'Adding...' : 'Add'}
+                          <Plus size={13} style={{ color: '#E8D5B2' }} />
+                          <span style={{ color: '#E8D5B2' }}>
+                            {creatingCategory ? 'Adding...' : 'Add'}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -1702,16 +1882,22 @@ export default function AdminProducts() {
 
                   {/* Scent Family */}
                   <div>
-                    <FieldLabel htmlFor="prod-family">Fragrance Family</FieldLabel>
+                    <FieldLabel htmlFor="prod-family">
+                      Fragrance Family
+                    </FieldLabel>
                     <select
                       id="prod-family"
                       value={form.scentFamily}
-                      onChange={(event) => updateField('scentFamily', event.target.value)}
+                      onChange={(event) =>
+                        updateField('scentFamily', event.target.value)
+                      }
                       className={inputClass()}
                     >
                       <option value="">Select family</option>
-                      {FAMILY_OPTIONS.map((family) => (
-                        <option key={family} value={family}>{family}</option>
+                      {scentFamilyOptions.map((family) => (
+                        <option key={family} value={family}>
+                          {family}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -1722,7 +1908,9 @@ export default function AdminProducts() {
                     <input
                       id="prod-size"
                       value={form.size || ''}
-                      onChange={(event) => updateField('size', event.target.value)}
+                      onChange={(event) =>
+                        updateField('size', event.target.value)
+                      }
                       placeholder="e.g. 100ml, 50ml, 10ml"
                       className={inputClass()}
                     />
@@ -1730,16 +1918,22 @@ export default function AdminProducts() {
 
                   {/* Concentration */}
                   <div>
-                    <FieldLabel htmlFor="prod-concentration">Concentration / Format</FieldLabel>
+                    <FieldLabel htmlFor="prod-concentration">
+                      Concentration / Format
+                    </FieldLabel>
                     <select
                       id="prod-concentration"
                       value={form.concentration || ''}
-                      onChange={(event) => updateField('concentration', event.target.value)}
+                      onChange={(event) =>
+                        updateField('concentration', event.target.value)
+                      }
                       className={inputClass()}
                     >
                       <option value="">Select concentration</option>
                       {CONCENTRATION_OPTIONS.map((option) => (
-                        <option key={option} value={option}>{option}</option>
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -1750,7 +1944,9 @@ export default function AdminProducts() {
                     <select
                       id="prod-stock"
                       value={form.inStock ? 'true' : 'false'}
-                      onChange={(event) => updateField('inStock', event.target.value === 'true')}
+                      onChange={(event) =>
+                        updateField('inStock', event.target.value === 'true')
+                      }
                       className={inputClass()}
                     >
                       <option value="true">Available</option>
@@ -1760,11 +1956,15 @@ export default function AdminProducts() {
 
                   {/* Notes */}
                   <div className="sm:col-span-2">
-                    <FieldLabel htmlFor="prod-notes">Scent Notes (comma separated)</FieldLabel>
+                    <FieldLabel htmlFor="prod-notes">
+                      Scent Notes (comma separated)
+                    </FieldLabel>
                     <input
                       id="prod-notes"
                       value={form.notesText || ''}
-                      onChange={(event) => updateField('notesText', event.target.value)}
+                      onChange={(event) =>
+                        updateField('notesText', event.target.value)
+                      }
                       placeholder="e.g. Oud, Rose, Saffron, Warm Amber"
                       className={inputClass()}
                     />
@@ -1772,12 +1972,16 @@ export default function AdminProducts() {
 
                   {/* Description */}
                   <div className="sm:col-span-2">
-                    <FieldLabel htmlFor="prod-desc">Product Description</FieldLabel>
+                    <FieldLabel htmlFor="prod-desc">
+                      Product Description
+                    </FieldLabel>
                     <textarea
                       id="prod-desc"
                       rows="4"
                       value={form.description || ''}
-                      onChange={(event) => updateField('description', event.target.value)}
+                      onChange={(event) =>
+                        updateField('description', event.target.value)
+                      }
                       placeholder="Describe this product..."
                       className="w-full resize-y rounded-sm border border-[#E2DACB] bg-[#F8F6F1] p-3.5 text-base text-[#171512] outline-none focus:border-[#B18B50] focus:bg-[#FFFEFC] sm:text-[12.5px]"
                     />
@@ -1825,7 +2029,9 @@ export default function AdminProducts() {
                       <input
                         type="checkbox"
                         checked={Boolean(form.featured)}
-                        onChange={(event) => updateField('featured', event.target.checked)}
+                        onChange={(event) =>
+                          updateField('featured', event.target.checked)
+                        }
                         className="h-4 w-4 accent-[#9A7A48]"
                       />
                       Featured product
@@ -1835,7 +2041,9 @@ export default function AdminProducts() {
                       <input
                         type="checkbox"
                         checked={Boolean(form.bestseller)}
-                        onChange={(event) => updateField('bestseller', event.target.checked)}
+                        onChange={(event) =>
+                          updateField('bestseller', event.target.checked)
+                        }
                         className="h-4 w-4 accent-[#9A7A48]"
                       />
                       Bestseller
@@ -1845,7 +2053,9 @@ export default function AdminProducts() {
                       <input
                         type="checkbox"
                         checked={Boolean(form.isNew)}
-                        onChange={(event) => updateField('isNew', event.target.checked)}
+                        onChange={(event) =>
+                          updateField('isNew', event.target.checked)
+                        }
                         className="h-4 w-4 accent-[#9A7A48]"
                       />
                       New arrival
@@ -1872,18 +2082,26 @@ export default function AdminProducts() {
                     onFocus={() => setIsSubmitBtnHovered(true)}
                     onBlur={() => setIsSubmitBtnHovered(false)}
                     style={{
-                      backgroundColor: isSubmitBtnHovered ? '#B18B50' : '#171512',
+                      backgroundColor: isSubmitBtnHovered
+                        ? '#B18B50'
+                        : '#171512',
                       color: isSubmitBtnHovered ? '#171512' : '#E8D5B2',
                     }}
                     className="inline-flex min-h-[44px] items-center justify-center rounded-sm px-6 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[40px]"
                   >
-                    {savingProduct
-                      ? 'Saving...'
-                      : editingProduct
-                        ? 'Save Changes'
-                        : form.status === 'draft'
-                          ? 'Save Draft'
-                          : 'Publish Product'}
+                    <span
+                      style={{
+                        color: isSubmitBtnHovered ? '#171512' : '#E8D5B2',
+                      }}
+                    >
+                      {savingProduct
+                        ? 'Saving...'
+                        : editingProduct
+                          ? 'Save Changes'
+                          : form.status === 'draft'
+                            ? 'Save Draft'
+                            : 'Publish Product'}
+                    </span>
                   </button>
                 </div>
               </form>
