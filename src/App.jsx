@@ -8,6 +8,7 @@ import {
   useNavigate,
 } from 'react-router-dom'
 import { HelmetProvider, Helmet } from 'react-helmet-async'
+import { AnimatePresence, motion } from 'framer-motion'
 import { Toaster, toast } from 'sonner'
 import { LayoutDashboard } from 'lucide-react'
 
@@ -15,6 +16,7 @@ import { LayoutDashboard } from 'lucide-react'
 import Header from './components/Header'
 import Footer from './components/Footer'
 import PerfumeConcierge from './components/PerfumeConcierge'
+import PageLoader from './components/PageLoader'
 
 // Public Pages
 import Home from './pages/Home'
@@ -40,6 +42,56 @@ import Settings from './admin/AdminSettings'
 
 // Admin Authentication
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext'
+
+const ROUTE_LOADER_DURATION_MS = 3000
+
+function isAdminPath(pathname) {
+  return pathname === '/admin' || pathname.startsWith('/admin/')
+}
+
+function RouteTransitionLoader() {
+  const { pathname } = useLocation()
+  const [visible, setVisible] = useState(() => !isAdminPath(pathname))
+
+  useEffect(() => {
+    if (isAdminPath(pathname)) {
+      setVisible(false)
+      return
+    }
+
+    setVisible(true)
+    const timer = window.setTimeout(() => {
+      setVisible(false)
+    }, ROUTE_LOADER_DURATION_MS)
+
+    return () => window.clearTimeout(timer)
+  }, [pathname])
+
+  useEffect(() => {
+    if (!visible) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [visible])
+
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="route-page-loader"
+          initial={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-[120]"
+        >
+          <PageLoader />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+}
 
 function ScrollToTop({ behavior = 'instant' }) {
   const { pathname, search, hash } = useLocation()
@@ -138,6 +190,7 @@ function App() {
       <BrowserRouter>
         <AdminAuthProvider>
           <ScrollToTop />
+          <RouteTransitionLoader />
 
           <Toaster position="top-right" richColors closeButton />
 
@@ -306,7 +359,8 @@ function App() {
 
                     <Link
                       to="/shop"
-                      className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-xs bg-[#171512] px-6 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B2] transition-colors hover:bg-[#B18B50] hover:text-[#171512]"
+                      style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+                      className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-xs px-6 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-colors hover:opacity-90"
                     >
                       Back to Shop
                     </Link>
