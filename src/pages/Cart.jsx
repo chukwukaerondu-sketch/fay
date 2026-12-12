@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -20,6 +21,7 @@ import { toast } from 'sonner'
 
 import useCartStore from '../store/cartstore'
 import { formatPrice } from '../data/mockData'
+import { trackEvent, trackPageView } from '../utils/analytics'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const WHATSAPP_NUMBER = '2347012387409'
@@ -49,6 +51,19 @@ const Cart = () => {
 
   const subtotal = getCartTotal()
   const itemCount = getCartCount()
+
+  // Analytics: Track cart page view once.
+  useEffect(() => {
+    trackPageView({
+      page_type: 'cart',
+    })
+
+    trackEvent('cart_viewed', {
+      item_count: itemCount,
+      value: subtotal,
+      currency: 'NGN',
+    })
+  }, [])
 
   // Focus once when modal opens so typing on mobile isn't interrupted
   useEffect(() => {
@@ -96,23 +111,60 @@ const Cart = () => {
 
   const handleIncrease = (item) => {
     const identifier = getItemIdentifier(item)
+
     increaseQuantity(identifier.id, identifier.variantId)
+
+    trackEvent('cart_quantity_increased', {
+      product_id: item.id,
+      product_name: item.name,
+      variant_id: identifier.variantId,
+      previous_quantity: item.quantity,
+      quantity: item.quantity + 1,
+      currency: 'NGN',
+    })
   }
 
   const handleDecrease = (item) => {
     if (item.quantity <= 1) return
 
     const identifier = getItemIdentifier(item)
+
     decreaseQuantity(identifier.id, identifier.variantId)
+
+    trackEvent('cart_quantity_decreased', {
+      product_id: item.id,
+      product_name: item.name,
+      variant_id: identifier.variantId,
+      previous_quantity: item.quantity,
+      quantity: item.quantity - 1,
+      currency: 'NGN',
+    })
   }
 
   const handleRemove = (item) => {
     const identifier = getItemIdentifier(item)
+
     removeFromCart(identifier.id, identifier.variantId)
+
+    trackEvent('cart_item_removed', {
+      product_id: item.id,
+      product_name: item.name,
+      variant_id: identifier.variantId,
+      quantity: item.quantity,
+      currency: 'NGN',
+    })
   }
 
   const openCheckoutModal = () => {
     if (!items.length || checkoutLoading) return
+
+    trackEvent('checkout_started', {
+      checkout_method: 'whatsapp',
+      item_count: itemCount,
+      value: subtotal,
+      currency: 'NGN',
+    })
+
     setFormError('')
     setModalOpen(true)
   }
@@ -130,6 +182,13 @@ const Cart = () => {
     const trimmedAddress = deliveryAddress.trim()
 
     if (!trimmedName || !trimmedPhone || !trimmedAddress) {
+      trackEvent('checkout_validation_failed', {
+        checkout_method: 'whatsapp',
+        missing_name: !trimmedName,
+        missing_phone: !trimmedPhone,
+        missing_address: !trimmedAddress,
+      })
+
       setTouchedFields({
         name: true,
         phone: true,
@@ -183,6 +242,15 @@ const Cart = () => {
 
       const createdOrder = data?.data?.order
       const orderRef = createdOrder?.number || createdOrder?.id || ''
+
+      // Analytics: Order creation is not confirmation of payment.
+      trackEvent('order_created', {
+        order_id: createdOrder?.id || null,
+        order_number: createdOrder?.number || null,
+        item_count: itemCount,
+        checkout_method: 'whatsapp',
+        currency: 'NGN',
+      })
 
       const orderDetails = items
         .map((item, index) => {
@@ -252,6 +320,14 @@ const Cart = () => {
         'noopener,noreferrer'
       )
 
+      // Analytics: WhatsApp redirect is not a completed purchase.
+      trackEvent('whatsapp_redirected', {
+        order_id: createdOrder?.id || null,
+        order_number: createdOrder?.number || null,
+        item_count: itemCount,
+        checkout_method: 'whatsapp',
+      })
+
       if (!openedWindow) {
         window.location.href = whatsappUrl
       }
@@ -259,6 +335,11 @@ const Cart = () => {
       const msg = err.message || 'Could not create order.'
       setFormError(msg)
       toast.error(msg)
+
+      trackEvent('order_creation_failed', {
+        checkout_method: 'whatsapp',
+        item_count: itemCount,
+      })
     } finally {
       setCheckoutLoading(false)
     }
@@ -345,15 +426,15 @@ const Cart = () => {
                 to find a fragrance that feels unmistakably yours.
               </p>
 
-            <Link
-  to="/shop"
-  style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
-  className="inline-flex min-h-[48px] w-full max-w-[260px] items-center justify-center gap-2.5 px-6 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] transition-all duration-200 hover:opacity-90"
->
-  <Sparkles size={14} style={{ color: '#E8D5B2' }} />
-  <span style={{ color: '#E8D5B2' }}>Explore Collection</span>
-  <ArrowRight size={15} style={{ color: '#E8D5B2' }} />
-</Link>
+              <Link
+                to="/shop"
+                style={{ backgroundColor: '#171512', color: '#E8D5B2' }}
+                className="inline-flex min-h-[48px] w-full max-w-[260px] items-center justify-center gap-2.5 px-6 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] transition-all duration-200 hover:opacity-90"
+              >
+                <Sparkles size={14} style={{ color: '#E8D5B2' }} />
+                <span style={{ color: '#E8D5B2' }}>Explore Collection</span>
+                <ArrowRight size={15} style={{ color: '#E8D5B2' }} />
+              </Link>
             </motion.div>
           ) : (
             <div className="grid items-start gap-8 lg:grid-cols-[1fr_390px] lg:gap-10 xl:gap-14">
@@ -507,7 +588,15 @@ const Cart = () => {
                 <div className="mt-5 flex items-center justify-between gap-4 sm:mt-6">
                   <button
                     type="button"
-                    onClick={clearCart}
+                    onClick={() => {
+                      trackEvent('cart_cleared', {
+                        item_count: itemCount,
+                        value: subtotal,
+                        currency: 'NGN',
+                      })
+
+                      clearCart()
+                    }}
                     className="min-h-[36px] text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8E867B] transition-colors hover:text-[#9C4A3B]"
                   >
                     Clear Bag
@@ -732,7 +821,7 @@ const Cart = () => {
                     htmlFor="modal-customer-name"
                     className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
                   >
-                    Full Name <span className="text-[#9C4A3B]">*</span>
+                    Full Name <span className="text-[#9C4A3B">*</span>
                   </label>
                   <input
                     ref={nameInputRef}

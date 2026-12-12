@@ -4,6 +4,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   LayoutDashboard,
   ShoppingBag,
+   BarChart3,
   Package,
   Tags,
   Users,
@@ -18,11 +19,12 @@ import { useAdminAuth } from '../context/AdminAuthContext'
 
 const NAVIGATION_SECTIONS = [
   {
-    title: 'OVERVIEW',
-    items: [
-      { name: 'Dashboard', path: '/admin', icon: LayoutDashboard, end: true },
-    ],
-  },
+  title: 'OVERVIEW',
+  items: [
+    { name: 'Dashboard', path: '/admin', icon: LayoutDashboard, end: true },
+    { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
+  ],
+},
   {
     title: 'STORE MANAGEMENT',
     items: [

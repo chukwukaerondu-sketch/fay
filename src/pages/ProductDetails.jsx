@@ -1,3 +1,4 @@
+
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Helmet } from 'react-helmet-async'
@@ -29,6 +30,7 @@ import { toast } from 'sonner'
 import ProductCard from '../components/Productcard'
 import useCartStore from '../store/cartstore'
 import useWishlistStore from '../store/wishliststore'
+import { trackEvent, attributeOrder } from '../utils/analytics'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const WHATSAPP_NUMBER = '2347012387409'
@@ -91,6 +93,26 @@ export default function ProductDetails() {
     () => catalog.find((item) => String(item.id) === String(id)),
     [catalog, id]
   )
+
+  const trackedProductViewRef = useRef('')
+
+  useEffect(() => {
+    if (!product) return
+
+    const productId = String(product.id)
+
+    if (trackedProductViewRef.current === productId) return
+
+    trackedProductViewRef.current = productId
+
+    trackEvent('product_viewed', {
+      product_id: productId,
+      product_name: product.name,
+      category: product.category || '',
+      price: Number(product.price) || 0,
+      currency: 'NGN',
+    })
+  }, [product])
 
   const variants = useMemo(() => {
     if (!product) return []
@@ -203,10 +225,21 @@ export default function ProductDetails() {
 
   const handleToggleWishlist = (targetProduct = product) => {
     if (!targetProduct) return
+
     const alreadySaved = wishlistItems.some(
       (item) => String(item.id) === String(targetProduct.id)
     )
+
     toggleWishlist(targetProduct)
+
+    trackEvent(
+      alreadySaved ? 'wishlist_removed' : 'wishlist_added',
+      {
+        product_id: String(targetProduct.id),
+        product_name: targetProduct.name,
+      }
+    )
+
     if (alreadySaved) {
       toast.info(`${targetProduct.name} removed from wishlist.`)
     } else {
@@ -255,6 +288,17 @@ export default function ProductDetails() {
     }
 
     addToCart(itemToAdd, quantity)
+
+    trackEvent('add_to_cart', {
+      product_id: String(product.id),
+      product_name: product.name,
+      quantity,
+      price: unitPrice,
+      value: unitPrice * quantity,
+      currency: 'NGN',
+      variant: activeVariant?.label || product.size || 'Standard',
+    })
+
     setAdded(true)
     toast.success(`${product.name} added to shopping bag.`)
 
@@ -265,6 +309,16 @@ export default function ProductDetails() {
 
   const openWhatsAppModal = () => {
     if (!product || !inStock || checkoutLoading) return
+
+    trackEvent('checkout_started', {
+      checkout_type: 'whatsapp',
+      product_id: String(product.id),
+      product_name: product.name,
+      quantity,
+      value: unitPrice * quantity,
+      currency: 'NGN',
+    })
+
     setFormError('')
     setModalOpen(true)
   }
@@ -282,6 +336,12 @@ export default function ProductDetails() {
     const trimmedAddress = deliveryAddress.trim()
 
     if (!trimmedName || !trimmedPhone || !trimmedAddress) {
+      trackEvent('checkout_validation_failed', {
+        checkout_type: 'whatsapp',
+        product_id: String(product.id),
+        reason: 'missing_required_fields',
+      })
+
       setTouchedFields({
         name: true,
         phone: true,
@@ -341,6 +401,10 @@ export default function ProductDetails() {
       const createdOrder = data?.data?.order
       const orderRef = createdOrder?.number || createdOrder?.id || ''
 
+      if (createdOrder?.id) {
+        attributeOrder(createdOrder.id)
+      }
+
       const noteLine = orderNote.trim()
         ? `\n   Gift / Extra Note: ${orderNote.trim()}`
         : ''
@@ -394,6 +458,12 @@ export default function ProductDetails() {
         'noopener,noreferrer'
       )
 
+      trackEvent('whatsapp_redirected', {
+        checkout_type: 'whatsapp',
+        product_id: String(product.id),
+        order_id: String(createdOrder?.id || ''),
+      })
+
       if (!openedWindow) {
         window.location.href = whatsappUrl
       }
@@ -418,6 +488,12 @@ export default function ProductDetails() {
             `Discover ${product.name} at Fay'sParfique`,
           url: shareUrl,
         })
+
+        trackEvent('product_shared', {
+          product_id: String(product.id),
+          method: 'native_share',
+        })
+
         return
       }
     } catch {
@@ -426,6 +502,12 @@ export default function ProductDetails() {
 
     try {
       await navigator.clipboard.writeText(shareUrl)
+
+      trackEvent('product_shared', {
+        product_id: String(product.id),
+        method: 'clipboard',
+      })
+
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } catch {
@@ -834,6 +916,13 @@ export default function ProductDetails() {
                           setSelectedVariantIdx(idx)
                           setQuantity(1)
                           setAdded(false)
+
+                          trackEvent('product_variant_selected', {
+                            product_id: String(product.id),
+                            variant_id: String(variant.id || 'default'),
+                            variant_label: variant.label,
+                            price: Number(variant.price) || 0,
+                          })
                         }}
                         className={`flex flex-col items-start border px-3.5 py-2.5 text-left transition-all ${
                           selected
@@ -875,7 +964,20 @@ export default function ProductDetails() {
               <div className="inline-flex h-12 items-center border border-[#DDD4C6] bg-[#FCFBF8]">
                 <button
                   type="button"
-                  onClick={() => setQuantity((prev) => Math.max(1, prev - 1))}
+                  onClick={() => {
+                    setQuantity((prev) => {
+                      const next = Math.max(1, prev - 1)
+
+                      if (next !== prev) {
+                        trackEvent('product_quantity_changed', {
+                          product_id: String(product.id),
+                          quantity: next,
+                        })
+                      }
+
+                      return next
+                    })
+                  }}
                   disabled={quantity <= 1 || !inStock}
                   aria-label="Decrease quantity"
                   className="flex h-full w-12 items-center justify-center text-[#514A40] transition-colors hover:bg-[#F0ECE3] hover:text-[#171512] disabled:opacity-30"
@@ -889,7 +991,18 @@ export default function ProductDetails() {
 
                 <button
                   type="button"
-                  onClick={() => setQuantity((prev) => prev + 1)}
+                  onClick={() => {
+                    setQuantity((prev) => {
+                      const next = prev + 1
+
+                      trackEvent('product_quantity_changed', {
+                        product_id: String(product.id),
+                        quantity: next,
+                      })
+
+                      return next
+                    })
+                  }}
                   disabled={!inStock}
                   aria-label="Increase quantity"
                   className="flex h-full w-12 items-center justify-center text-[#514A40] transition-colors hover:bg-[#F0ECE3] hover:text-[#171512] disabled:opacity-30"

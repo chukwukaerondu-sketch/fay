@@ -4,6 +4,7 @@ import {
   useContext,
   useState,
   useEffect,
+  useCallback,
 } from 'react'
 
 const AdminAuthContext = createContext(null)
@@ -13,13 +14,16 @@ const API_URL =
 
 const SESSION_KEY = 'fay_admin_session'
 
-async function apiRequest(endpoint, options = {}) {
+async function apiRequest(endpoint, options = {}, token = null) {
   let response
 
   try {
     const headers = {
       ...(options.body
         ? { 'Content-Type': 'application/json' }
+        : {}),
+      ...(token
+        ? { Authorization: `Bearer ${token}` }
         : {}),
       ...options.headers,
     }
@@ -36,10 +40,9 @@ async function apiRequest(endpoint, options = {}) {
     )
   }
 
-  const result = await response.json().catch(async () => {
-    const text = await response.text().catch(() => '')
-    return { message: text || 'Invalid server response.' }
-  })
+  const result = await response.json().catch(() => ({
+    message: 'Invalid server response.',
+  }))
 
   if (!response.ok || result?.success === false) {
     console.error('API response error:', {
@@ -51,7 +54,7 @@ async function apiRequest(endpoint, options = {}) {
     throw new Error(
       result?.message ||
       result?.data?.message ||
-      'Authentication failed. Please try again.'
+      'Request failed. Please try again.'
     )
   }
 
@@ -59,12 +62,11 @@ async function apiRequest(endpoint, options = {}) {
 }
 
 async function validateAdminToken(token) {
-  const result = await apiRequest('/me', {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  })
+  const result = await apiRequest(
+    '/me',
+    { method: 'GET' },
+    token
+  )
 
   const admin = result?.data?.admin
 
@@ -119,7 +121,10 @@ export function AdminAuthProvider({ children }) {
 
         setAdmin(verifiedAdmin)
       } catch (error) {
-        console.error('Session restoration failed:', error.message)
+        console.error(
+          'Session restoration failed:',
+          error.message
+        )
 
         sessionStorage.removeItem(SESSION_KEY)
 
@@ -137,7 +142,9 @@ export function AdminAuthProvider({ children }) {
   }, [])
 
   const login = async (identifier, password) => {
-    const normalizedIdentifier = String(identifier || '').trim()
+    const normalizedIdentifier = String(
+      identifier || ''
+    ).trim()
 
     if (!normalizedIdentifier || !password) {
       throw new Error('Please enter your login details.')
@@ -176,15 +183,17 @@ export function AdminAuthProvider({ children }) {
 
     try {
       if (token) {
-        await apiRequest('/logout', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
+        await apiRequest(
+          '/logout',
+          { method: 'POST' },
+          token
+        )
       }
     } catch (error) {
-      console.error('Server logout failed:', error.message)
+      console.error(
+        'Server logout failed:',
+        error.message
+      )
     } finally {
       sessionStorage.removeItem(SESSION_KEY)
       sessionStorage.removeItem('fay_admin_authenticated')
@@ -198,6 +207,37 @@ export function AdminAuthProvider({ children }) {
     }
   }
 
+  // Reusable authenticated request for admin pages.
+  const authenticatedRequest = useCallback(
+    async (endpoint, options = {}) => {
+      if (!admin?.token) {
+        throw new Error(
+          'Your admin session has expired. Please log in again.'
+        )
+      }
+
+      return apiRequest(
+        endpoint,
+        options,
+        admin.token
+      )
+    },
+    [admin?.token]
+  )
+
+  // Useful when a component needs to build its own fetch request.
+  const getAuthHeaders = useCallback(() => {
+    if (!admin?.token) {
+      throw new Error(
+        'Your admin session has expired. Please log in again.'
+      )
+    }
+
+    return {
+      Authorization: `Bearer ${admin.token}`,
+    }
+  }, [admin?.token])
+
   return (
     <AdminAuthContext.Provider
       value={{
@@ -206,6 +246,8 @@ export function AdminAuthProvider({ children }) {
         isAuthenticated: Boolean(admin),
         login,
         logout,
+        authenticatedRequest,
+        getAuthHeaders,
       }}
     >
       {children}

@@ -1,7 +1,24 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'framer-motion'
-import { ChevronLeft, ChevronRight, ArrowUpRight, Sparkles } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ArrowUpRight,
+  Sparkles,
+  Pause,
+  Play,
+} from 'lucide-react'
+
+const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
+const AUTOPLAY_INTERVAL_MS = 3800
+
+const ORIGIN_FILTERS = [
+  { id: 'all', label: 'All Houses' },
+  { id: 'arabian', label: 'Arabian & Niche' },
+  { id: 'designer', label: 'Designer' },
+  { id: 'nigeria', label: 'Made in Nigeria' },
+]
 
 // Replace null with local imports (e.g. import lattafaImg from '../assets/brands/lattafa.webp')
 const POPULAR_NIGERIA_BRANDS = [
@@ -10,14 +27,16 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'LF',
     name: 'Lattafa',
     origin: 'Dubai',
+    tier: 'arabian',
     image: null,
-    signatureScents: ['Khamrah', 'Asad', 'Yara'],
+    signatureScents: ['Khamrah', "Bade'e Al Oud Honor & Glory", 'Asad'],
   },
   {
     id: 'swiss-arabian',
     monogram: 'SA',
     name: 'Swiss Arabian',
     origin: 'UAE',
+    tier: 'arabian',
     image: null,
     signatureScents: ['Shaghaf Oud', 'Casablanca', 'Vanilla 01'],
   },
@@ -26,14 +45,16 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'AM',
     name: 'Armaf',
     origin: 'Dubai',
+    tier: 'arabian',
     image: null,
-    signatureScents: ['Club de Nuit Intense', 'Imperiale'],
+    signatureScents: ['Club de Nuit Intense Man', 'Club de Nuit Woman'],
   },
   {
     id: 'afnan',
     monogram: 'AF',
     name: 'Afnan',
     origin: 'UAE',
+    tier: 'arabian',
     image: null,
     signatureScents: ['9PM', 'Supremacy Collector’s Edition'],
   },
@@ -42,14 +63,16 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'RS',
     name: 'Rasasi',
     origin: 'Dubai',
+    tier: 'arabian',
     image: null,
-    signatureScents: ['Hawas', 'Hawas Ice'],
+    signatureScents: ['Hawas for Him', 'Hawas Ice'],
   },
   {
     id: 'al-haramain',
     monogram: 'AH',
     name: 'Al Haramain',
     origin: 'Arabian House',
+    tier: 'arabian',
     image: null,
     signatureScents: ['Amber Oud Gold', 'Signature'],
   },
@@ -58,6 +81,7 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'TM',
     name: 'Toke Makinwa Beauty',
     origin: 'Nigeria',
+    tier: 'nigeria',
     image: null,
     signatureScents: ['Dive', 'Vogue', 'Oud Rush'],
   },
@@ -66,6 +90,7 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'SS',
     name: 'The Street Scent',
     origin: 'Nigeria',
+    tier: 'nigeria',
     image: null,
     signatureScents: ['Last Last', 'Oud Desire', 'En Vogue'],
   },
@@ -74,6 +99,7 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'DR',
     name: 'Dior',
     origin: 'France',
+    tier: 'designer',
     image: null,
     signatureScents: ['Sauvage', 'Miss Dior'],
   },
@@ -82,6 +108,7 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'CH',
     name: 'Chanel',
     origin: 'France',
+    tier: 'designer',
     image: null,
     signatureScents: ['Coco Mademoiselle', 'Chance'],
   },
@@ -90,6 +117,7 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'TF',
     name: 'Tom Ford',
     origin: 'Luxury',
+    tier: 'designer',
     image: null,
     signatureScents: ['Oud Wood', 'Black Orchid'],
   },
@@ -98,6 +126,7 @@ const POPULAR_NIGERIA_BRANDS = [
     monogram: 'YSL',
     name: 'Yves Saint Laurent',
     origin: 'France',
+    tier: 'designer',
     image: null,
     signatureScents: ['Libre', 'Black Opium', 'MYSLF'],
   },
@@ -129,23 +158,141 @@ function BrandVisual({ brand }) {
   return (
     <div
       aria-hidden="true"
-      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-sm border border-[#C5A46D]/45 bg-[#171512] p-1 shadow-[0_6px_16px_-6px_rgba(23,21,18,0.35)] transition-transform duration-300 group-hover:scale-[1.03]"
+      style={{ backgroundColor: '#171512' }}
+      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-sm border border-[#C5A46D]/45 p-1 shadow-[0_6px_16px_-6px_rgba(23,21,18,0.35)] transition-transform duration-300 group-hover:scale-[1.03]"
     >
-      <span className="flex h-full w-full items-center justify-center rounded-[1px] border border-[#C5A46D]/25 font-serif text-xs tracking-[0.12em] text-[#E8D5B2]">
+      <span
+        style={{ color: '#E8D5B2' }}
+        className="flex h-full w-full items-center justify-center rounded-[1px] border border-[#C5A46D]/25 font-serif text-xs tracking-[0.12em]"
+      >
         {brand.monogram}
       </span>
     </div>
   )
 }
 
+function SignatureScentPill({ brandName, scent }) {
+  const [hovered, setHovered] = useState(false)
+
+  return (
+    <Link
+      to={`/shop?search=${encodeURIComponent(`${brandName} ${scent}`)}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={() => setHovered(false)}
+      style={{
+        backgroundColor: hovered ? '#171512' : '#F8F6F1',
+        borderColor: hovered ? '#B18B50' : '#E6DEC8',
+        color: hovered ? '#E8D5B2' : '#514A40',
+      }}
+      className="rounded-full border px-3 py-1 text-[11px] font-medium transition-colors duration-200"
+    >
+      {scent}
+    </Link>
+  )
+}
+
+function BrandCard({
+  brand,
+  index,
+  safeStartIndex,
+  liveCount,
+  prefersReducedMotion,
+}) {
+  const [cardHovered, setCardHovered] = useState(false)
+
+  return (
+    <motion.article
+      key={`${safeStartIndex}-${brand.id}`}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.28,
+        delay: index * 0.04,
+        ease: [0.22, 1, 0.36, 1],
+      }}
+      onMouseEnter={() => setCardHovered(true)}
+      onMouseLeave={() => setCardHovered(false)}
+      className="group relative flex h-full flex-col justify-between overflow-hidden rounded-xs border border-[#E6DEC8] bg-[#FCFBF8] p-6 shadow-[0_12px_30px_-20px_rgba(23,21,18,0.22)] transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C5A46D] hover:shadow-[0_18px_36px_-20px_rgba(154,122,72,0.28)]"
+    >
+      {/* Top Champagne Accent Line on Hover */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[2px] scale-x-0 bg-gradient-to-r from-transparent via-[#C5A46D] to-transparent transition-transform duration-300 group-hover:scale-x-100"
+      />
+
+      <div>
+        <div className="flex items-start justify-between gap-3">
+          <BrandVisual brand={brand} />
+
+          <div className="flex flex-col items-end gap-1.5">
+            <span className="rounded-full border border-[#EAE2D3] bg-[#F8F6F1] px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#8A7D6B] transition-colors group-hover:border-[#DECBA9] group-hover:text-[#9A7A48]">
+              {brand.origin}
+            </span>
+
+            {liveCount > 0 && (
+              <span className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#9A7A48] tabular-nums">
+                {liveCount} {liveCount === 1 ? 'bottle' : 'bottles'}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <h3 className="mt-5 font-serif text-[25px] font-normal leading-snug tracking-[-0.01em] text-[#171512]">
+          {brand.name}
+        </h3>
+
+        <p className="mt-2 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#9A8D7A]">
+          Signature Bottles
+        </p>
+
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {brand.signatureScents.map((scent) => (
+            <SignatureScentPill
+              key={scent}
+              brandName={brand.name}
+              scent={scent}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-7 border-t border-[#EFE9DC] pt-4">
+        <Link
+          to={`/shop?search=${encodeURIComponent(brand.name)}`}
+          style={{ color: cardHovered ? '#9A7A48' : '#171512' }}
+          className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] transition-colors duration-200"
+        >
+          <span>Explore House</span>
+          <ArrowUpRight
+            size={14}
+            style={{ color: '#9A7A48' }}
+            className="transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+          />
+        </Link>
+      </div>
+    </motion.article>
+  )
+}
+
 export default function PopularBrandsCarousel() {
   const prefersReducedMotion = useReducedMotion()
   const dragStartRef = useRef(null)
+  const resumeTimerRef = useRef(null)
 
   const [visibleCount, setVisibleCount] = useState(() =>
     typeof window !== 'undefined' ? getVisibleCardsCount(window.innerWidth) : 4
   )
+  const [selectedOrigin, setSelectedOrigin] = useState('all')
   const [startIndex, setStartIndex] = useState(0)
+  const [brandCounts, setBrandCounts] = useState({})
+  const [isNextHovered, setIsNextHovered] = useState(false)
+
+  // Autoplay controls
+  const [isUserPaused, setIsUserPaused] = useState(false)
+  const [isInteracting, setIsInteracting] = useState(false)
+  const [isDocumentHidden, setIsDocumentHidden] = useState(false)
 
   useEffect(() => {
     const handleResize = () => {
@@ -156,10 +303,77 @@ export default function PopularBrandsCarousel() {
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  const maxStartIndex = Math.max(
-    0,
-    POPULAR_NIGERIA_BRANDS.length - visibleCount
-  )
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsDocumentHidden(document.hidden)
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (resumeTimerRef.current) {
+        window.clearTimeout(resumeTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    const fetchCounts = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/products?limit=100`, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+        })
+        const json = await res.json().catch(() => null)
+        const list = Array.isArray(json?.data?.products)
+          ? json.data.products
+          : Array.isArray(json?.data)
+            ? json.data
+            : []
+
+        if (!active || list.length === 0) return
+
+        const counts = {}
+        for (const item of list) {
+          const brandText = String(item?.brand || '').toLowerCase()
+          const nameText = String(item?.name || '').toLowerCase()
+          for (const brand of POPULAR_NIGERIA_BRANDS) {
+            const key = brand.name.toLowerCase()
+            if (brandText.includes(key) || nameText.startsWith(key)) {
+              counts[brand.id] = (counts[brand.id] || 0) + 1
+            }
+          }
+        }
+
+        setBrandCounts(counts)
+      } catch {
+        // Keep static curated list cleanly if live count check fails
+      }
+    }
+
+    fetchCounts()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const filteredBrands = useMemo(() => {
+    if (selectedOrigin === 'all') return POPULAR_NIGERIA_BRANDS
+    return POPULAR_NIGERIA_BRANDS.filter(
+      (brand) => brand.tier === selectedOrigin
+    )
+  }, [selectedOrigin])
+
+  useEffect(() => {
+    setStartIndex(0)
+  }, [selectedOrigin, visibleCount])
+
+  const maxStartIndex = Math.max(0, filteredBrands.length - visibleCount)
   const safeStartIndex = Math.min(startIndex, maxStartIndex)
   const totalPages = maxStartIndex + 1
 
@@ -171,33 +385,78 @@ export default function PopularBrandsCarousel() {
     setStartIndex((prev) => (prev <= 0 ? maxStartIndex : prev - 1))
   }, [maxStartIndex])
 
+  // Automatic carousel movement
+  useEffect(() => {
+    if (
+      prefersReducedMotion ||
+      isUserPaused ||
+      isInteracting ||
+      isDocumentHidden ||
+      totalPages <= 1
+    ) {
+      return
+    }
+
+    const interval = window.setInterval(() => {
+      handleNext()
+    }, AUTOPLAY_INTERVAL_MS)
+
+    return () => window.clearInterval(interval)
+  }, [
+    prefersReducedMotion,
+    isUserPaused,
+    isInteracting,
+    isDocumentHidden,
+    totalPages,
+    handleNext,
+  ])
+
   const visibleBrands = useMemo(
-    () =>
-      POPULAR_NIGERIA_BRANDS.slice(
-        safeStartIndex,
-        safeStartIndex + visibleCount
-      ),
-    [safeStartIndex, visibleCount]
+    () => filteredBrands.slice(safeStartIndex, safeStartIndex + visibleCount),
+    [filteredBrands, safeStartIndex, visibleCount]
   )
 
   const handlePointerDown = (e) => {
     if (e.target.closest('a, button')) return
+    if (resumeTimerRef.current) {
+      window.clearTimeout(resumeTimerRef.current)
+    }
+    setIsInteracting(true)
     dragStartRef.current = { x: e.clientX, y: e.clientY }
   }
 
   const handlePointerUp = (e) => {
-    if (!dragStartRef.current) return
-    const deltaX = e.clientX - dragStartRef.current.x
-    const deltaY = e.clientY - dragStartRef.current.y
-    dragStartRef.current = null
+    if (dragStartRef.current) {
+      const deltaX = e.clientX - dragStartRef.current.x
+      const deltaY = e.clientY - dragStartRef.current.y
+      dragStartRef.current = null
 
-    if (Math.abs(deltaX) < 44 || Math.abs(deltaX) < Math.abs(deltaY)) return
-    if (deltaX < 0) {
+      if (Math.abs(deltaX) >= 44 && Math.abs(deltaX) >= Math.abs(deltaY)) {
+        if (deltaX < 0) {
+          handleNext()
+        } else {
+          handlePrev()
+        }
+      }
+    }
+
+    resumeTimerRef.current = window.setTimeout(() => {
+      setIsInteracting(false)
+    }, 1500)
+  }
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
       handleNext()
-    } else {
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
       handlePrev()
     }
   }
+
+  const nextBg = isNextHovered ? '#B18B50' : '#171512'
+  const nextFg = isNextHovered ? '#171512' : '#E8D5B2'
 
   return (
     <section
@@ -212,7 +471,7 @@ export default function PopularBrandsCarousel() {
 
       <div className="relative mx-auto max-w-[1440px]">
         {/* Editorial Section Header */}
-        <div className="mb-9 flex flex-col justify-between gap-5 border-b border-[#EAE3D5] pb-6 sm:mb-11 sm:flex-row sm:items-end">
+        <div className="mb-7 flex flex-col justify-between gap-5 border-b border-[#EAE3D5] pb-6 sm:flex-row sm:items-end">
           <div>
             <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.26em] text-[#9A7A48]">
               <Sparkles size={11} />
@@ -233,7 +492,28 @@ export default function PopularBrandsCarousel() {
             </p>
           </div>
 
-          <div className="flex items-center justify-between gap-4 sm:justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end sm:gap-4">
+            {totalPages > 1 && (
+              <button
+                type="button"
+                onClick={() => setIsUserPaused((prev) => !prev)}
+                aria-label={
+                  isUserPaused
+                    ? 'Resume automatic brand carousel'
+                    : 'Pause automatic brand carousel'
+                }
+                style={{ backgroundColor: '#FCFBF8', color: '#171512' }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#DFD5C3] px-3 text-[10px] font-semibold uppercase tracking-[0.14em] shadow-2xs transition-colors hover:border-[#B18B50] hover:bg-[#F2ECE0]"
+              >
+                {isUserPaused ? (
+                  <Play size={11} style={{ color: '#9A7A48' }} />
+                ) : (
+                  <Pause size={11} style={{ color: '#9A7A48' }} />
+                )}
+                <span>{isUserPaused ? 'Play' : 'Pause'}</span>
+              </button>
+            )}
+
             <span className="text-[10.5px] font-medium uppercase tracking-[0.2em] text-[#8A7D6B] tabular-nums">
               {String(safeStartIndex + 1).padStart(2, '0')} /{' '}
               {String(totalPages).padStart(2, '0')}
@@ -244,7 +524,8 @@ export default function PopularBrandsCarousel() {
                 type="button"
                 onClick={handlePrev}
                 aria-label="Previous brands"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#DFD5C3] bg-[#FCFBF8] text-[#171512] shadow-2xs transition-all duration-200 hover:border-[#B18B50] hover:bg-[#EFECE4] active:scale-95"
+                style={{ backgroundColor: '#FCFBF8', color: '#171512' }}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#DFD5C3] shadow-2xs transition-all duration-200 hover:border-[#B18B50] hover:bg-[#EFECE4] active:scale-95"
               >
                 <ChevronLeft size={16} strokeWidth={1.75} />
               </button>
@@ -252,13 +533,54 @@ export default function PopularBrandsCarousel() {
               <button
                 type="button"
                 onClick={handleNext}
+                onMouseEnter={() => setIsNextHovered(true)}
+                onMouseLeave={() => setIsNextHovered(false)}
+                onFocus={() => setIsNextHovered(true)}
+                onBlur={() => setIsNextHovered(false)}
                 aria-label="Next brands"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#171512] bg-[#171512] text-[#E8D5B2] shadow-2xs transition-all duration-200 hover:border-[#B18B50] hover:bg-[#B18B50] hover:text-[#171512] active:scale-95"
+                style={{
+                  backgroundColor: nextBg,
+                  borderColor: isNextHovered ? '#B18B50' : '#171512',
+                  color: nextFg,
+                }}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border shadow-2xs transition-colors duration-200 active:scale-95"
               >
-                <ChevronRight size={16} strokeWidth={1.75} />
+                <ChevronRight
+                  size={16}
+                  strokeWidth={1.75}
+                  style={{ color: nextFg }}
+                />
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Origin Filter Bar */}
+        <div
+          role="tablist"
+          aria-label="Filter perfume houses by origin"
+          className="mb-7 flex flex-wrap items-center gap-2"
+        >
+          {ORIGIN_FILTERS.map((tab) => {
+            const active = selectedOrigin === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedOrigin(tab.id)}
+                style={{
+                  backgroundColor: active ? '#171512' : '#FCFBF8',
+                  borderColor: active ? '#171512' : '#E2DACB',
+                  color: active ? '#E8D5B2' : '#5C5347',
+                }}
+                className="rounded-full border px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] transition-colors duration-200"
+              >
+                {tab.label}
+              </button>
+            )
+          })}
         </div>
 
         {/* Luxury Brand Cards */}
@@ -266,73 +588,25 @@ export default function PopularBrandsCarousel() {
           role="region"
           aria-roledescription="carousel"
           aria-label="Popular perfume brands and signature scents"
+          tabIndex={0}
+          onMouseEnter={() => setIsInteracting(true)}
+          onMouseLeave={() => setIsInteracting(false)}
+          onFocusCapture={() => setIsInteracting(true)}
+          onBlurCapture={() => setIsInteracting(false)}
+          onKeyDown={handleKeyDown}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
-          className="grid touch-pan-y grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:grid-cols-3 xl:grid-cols-4 xl:gap-6"
+          className="grid touch-pan-y grid-cols-1 gap-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B18B50] sm:grid-cols-2 sm:gap-5 md:grid-cols-3 xl:grid-cols-4 xl:gap-6"
         >
           {visibleBrands.map((brand, idx) => (
-            <motion.article
+            <BrandCard
               key={`${safeStartIndex}-${brand.id}`}
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                duration: 0.26,
-                delay: idx * 0.04,
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              className="group relative flex flex-col justify-between overflow-hidden rounded-xs border border-[#E6DEC8] bg-[#FCFBF8] p-6 shadow-[0_12px_30px_-20px_rgba(23,21,18,0.22)] transition-all duration-300 hover:-translate-y-0.5 hover:border-[#C5A46D] hover:shadow-[0_18px_36px_-20px_rgba(154,122,72,0.28)]"
-            >
-              {/* Top Champagne Accent Line on Hover */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] scale-x-0 bg-gradient-to-r from-transparent via-[#C5A46D] to-transparent transition-transform duration-300 group-hover:scale-x-100"
-              />
-
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <BrandVisual brand={brand} />
-
-                  <span className="rounded-full border border-[#EAE2D3] bg-[#F8F6F1] px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#8A7D6B] transition-colors group-hover:border-[#DECBA9] group-hover:text-[#9A7A48]">
-                    {brand.origin}
-                  </span>
-                </div>
-
-                <h3 className="mt-5 font-serif text-[25px] font-normal leading-snug tracking-[-0.01em] text-[#171512] transition-colors group-hover:text-[#171512]">
-                  {brand.name}
-                </h3>
-
-                <p className="mt-2 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#9A8D7A]">
-                  Signature Bottles
-                </p>
-
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {brand.signatureScents.map((scent) => (
-                    <Link
-                      key={scent}
-                      to={`/shop?search=${encodeURIComponent(
-                        `${brand.name} ${scent}`
-                      )}`}
-                      className="rounded-full border border-[#E6DEC8] bg-[#F8F6F1] px-3 py-1 text-[11px] font-medium text-[#514A40] transition-all duration-200 hover:border-[#B18B50] hover:bg-[#171512] hover:text-[#E8D5B2]"
-                    >
-                      {scent}
-                    </Link>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-7 border-t border-[#EFE9DC] pt-4">
-                <Link
-                  to={`/shop?search=${encodeURIComponent(brand.name)}`}
-                  className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[#171512] transition-colors group-hover:text-[#9A7A48]"
-                >
-                  <span>Explore House</span>
-                  <ArrowUpRight
-                    size={14}
-                    className="text-[#9A7A48] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                  />
-                </Link>
-              </div>
-            </motion.article>
+              brand={brand}
+              index={idx}
+              safeStartIndex={safeStartIndex}
+              liveCount={brandCounts[brand.id] || 0}
+              prefersReducedMotion={prefersReducedMotion}
+            />
           ))}
         </div>
 
@@ -348,10 +622,11 @@ export default function PopularBrandsCarousel() {
                   onClick={() => setStartIndex(idx)}
                   aria-label={`Slide ${idx + 1} of ${totalPages}`}
                   aria-current={active ? 'true' : undefined}
+                  style={{
+                    backgroundColor: active ? '#171512' : '#D8CFC0',
+                  }}
                   className={`h-1.5 rounded-full transition-all duration-300 ${
-                    active
-                      ? 'w-7 bg-[#171512]'
-                      : 'w-1.5 bg-[#D8CFC0] hover:bg-[#B18B50]'
+                    active ? 'w-7' : 'w-1.5 hover:bg-[#B18B50]'
                   }`}
                 />
               )

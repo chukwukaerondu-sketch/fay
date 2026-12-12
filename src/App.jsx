@@ -39,11 +39,12 @@ import Products from './admin/AdminProducts'
 import Categories from './admin/AdminCategories'
 import Customers from './admin/AdminCustomer'
 import Settings from './admin/AdminSettings'
-
+import Analytics from './admin/AdminAnalytics'
 // Admin Authentication
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext'
+import { trackPageView } from './utils/analytics'
 
-const ROUTE_LOADER_DURATION_MS = 3000
+const ROUTE_LOADER_DURATION_MS = 1800
 
 function isAdminPath(pathname) {
   return pathname === '/admin' || pathname.startsWith('/admin/')
@@ -111,6 +112,18 @@ function ScrollToTop({ behavior = 'instant' }) {
       behavior,
     })
   }, [pathname, search, hash, behavior])
+
+  return null
+}
+function AnalyticsPageTracker() {
+  const { pathname, search } = useLocation()
+
+  useEffect(() => {
+    // Exclude admin pages from storefront analytics.
+    if (isAdminPath(pathname)) return
+
+    trackPageView()
+  }, [pathname, search])
 
   return null
 }
@@ -191,6 +204,7 @@ function App() {
         <AdminAuthProvider>
           <ScrollToTop />
           <RouteTransitionLoader />
+          <AnalyticsPageTracker />
 
           <Toaster position="top-right" richColors closeButton />
 
@@ -325,6 +339,7 @@ function App() {
 
             <Route path="/admin" element={<AdminSessionShell />}>
               <Route index element={<Dashboard />} />
+              <Route path="analytics" element={<Analytics />} />
               <Route path="orders" element={<Orders />} />
               <Route path="products" element={<Products />} />
               <Route path="categories" element={<Categories />} />

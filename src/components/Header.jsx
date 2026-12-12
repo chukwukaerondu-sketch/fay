@@ -12,6 +12,11 @@ import {
   Sparkles,
   ArrowRight,
   CornerDownLeft,
+  Home,
+  Store,
+  Info,
+  Phone,
+  Truck,
 } from 'lucide-react'
 
 import fayLogo from '../assets/faylogo.webp'
@@ -22,10 +27,10 @@ import { formatPrice } from '../utils/formatPrice'
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 
 const navigation = [
-  { name: 'Home', path: '/' },
-  { name: 'Shop All', path: '/shop' },
-  { name: 'About Us', path: '/about' },
-  { name: 'Contact', path: '/contact' },
+  { name: 'Home', path: '/', icon: Home },
+  { name: 'Shop All', path: '/shop', icon: Store },
+  { name: 'About Us', path: '/about', icon: Info },
+  { name: 'Contact', path: '/contact', icon: Phone },
 ]
 
 const INSTAGRAM_URL =
@@ -345,6 +350,7 @@ export default function Header() {
         {/* Announcement Bar */}
         <div className="bg-[#11100E] px-4 py-2 text-center text-[#E8D5B2]">
           <p className="flex items-center justify-center gap-2 text-[10px] font-medium uppercase tracking-[0.2em]">
+            <Sparkles size={11} className="shrink-0 text-[#C5A46D]" aria-hidden="true" />
             <span>Affordable scents · Swift delivery</span>
 
             <span className="text-[#C5A46D]" aria-hidden="true">
@@ -354,6 +360,7 @@ export default function Header() {
             <span className="hidden xs:inline">
               Smell amazing without breaking the bank
             </span>
+            <Truck size={11} className="hidden shrink-0 text-[#C5A46D] xs:inline" aria-hidden="true" />
           </p>
         </div>
 
@@ -985,50 +992,61 @@ export default function Header() {
                   aria-label="Mobile menu links"
                   className="mt-4 flex flex-col px-6"
                 >
-                  {navigation.map((item, index) => (
-                    <motion.div
-                      key={item.name}
-                      initial={
-                        prefersReducedMotion ? false : { opacity: 0, x: -12 }
-                      }
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{
-                        delay: 0.05 + index * 0.04,
-                      }}
-                    >
-                      <NavLink
-                        to={item.path}
-                        end={item.path === '/'}
-                        onClick={() => setMobileOpen(false)}
-                        className={({ isActive }) =>
-                          `flex min-h-[54px] items-center justify-between border-b border-[#E9E3D8] text-[12px] font-semibold uppercase tracking-[0.18em] transition-colors ${
-                            isActive
-                              ? 'text-[#9A7A48]'
-                              : 'text-[#29251F] hover:text-[#9A7A48]'
-                          }`
+                  {navigation.map((item, index) => {
+                    const NavIcon = item.icon
+                    return (
+                      <motion.div
+                        key={item.name}
+                        initial={
+                          prefersReducedMotion ? false : { opacity: 0, x: -12 }
                         }
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{
+                          delay: 0.05 + index * 0.04,
+                        }}
                       >
-                        {({ isActive }) => (
-                          <>
-                            <span className="flex items-center gap-2.5">
-                              {isActive && (
-                                <span className="h-1.5 w-1.5 rounded-full bg-[#B18B50]" />
-                              )}
+                        <NavLink
+                          to={item.path}
+                          end={item.path === '/'}
+                          onClick={() => setMobileOpen(false)}
+                          className={({ isActive }) =>
+                            `flex min-h-[54px] items-center justify-between border-b border-[#E9E3D8] text-[12px] font-semibold uppercase tracking-[0.18em] transition-colors ${
+                              isActive
+                                ? 'text-[#9A7A48]'
+                                : 'text-[#29251F] hover:text-[#9A7A48]'
+                            }`
+                          }
+                        >
+                          {({ isActive }) => (
+                            <>
+                              <span className="flex items-center gap-2.5">
+                                <NavIcon
+                                  size={15}
+                                  className={
+                                    isActive
+                                      ? 'text-[#9A7A48]'
+                                      : 'text-[#7D715E]'
+                                  }
+                                  aria-hidden="true"
+                                />
 
-                              {item.name}
-                            </span>
+                                {item.name}
+                              </span>
 
-                            <ChevronRight
-                              size={16}
-                              className={
-                                isActive ? 'text-[#9A7A48]' : 'text-[#8A8174]'
-                              }
-                            />
-                          </>
-                        )}
-                      </NavLink>
-                    </motion.div>
-                  ))}
+                              <ChevronRight
+                                size={16}
+                                className={
+                                  isActive
+                                    ? 'text-[#9A7A48]'
+                                    : 'text-[#8A8174]'
+                                }
+                              />
+                            </>
+                          )}
+                        </NavLink>
+                      </motion.div>
+                    )
+                  })}
                 </nav>
               </div>
 

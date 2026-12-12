@@ -16,6 +16,7 @@ import { useAdminAuth } from '../context/AdminAuthContext'
 
 const PAGE_TITLES = {
   '/admin': 'Dashboard',
+  '/admin/analytics': 'Store Analytics',
   '/admin/orders': 'Orders',
   '/admin/products': 'Products',
   '/admin/categories': 'Categories',
