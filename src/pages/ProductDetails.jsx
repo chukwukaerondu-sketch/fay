@@ -1,8 +1,7 @@
-
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Helmet } from 'react-helmet-async'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   Heart,
   ShoppingBag,
@@ -24,6 +23,7 @@ import {
   Wind,
   AlertCircle,
   X,
+  RotateCcw,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -34,6 +34,8 @@ import { trackEvent, attributeOrder } from '../utils/analytics'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const WHATSAPP_NUMBER = '2347012387409'
+const REQUEST_TIMEOUT_MS = 30000
+const MAX_QUANTITY = 99
 
 const formatPrice = (amount) =>
   new Intl.NumberFormat('en-NG', {
@@ -42,500 +44,196 @@ const formatPrice = (amount) =>
     maximumFractionDigits: 0,
   }).format(Number(amount) || 0)
 
+// Analytics must never break the page or make a saved order look like a failure.
+const safely = (fn) => {
+  try {
+    fn()
+  } catch (error) {
+    console.warn('Analytics error', error)
+  }
+}
+const track = (name, data) => safely(() => trackEvent(name, data))
+
+const whatsappLink = (text) =>
+  `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`
+
+// Kept for this browser tab so the customer can reopen WhatsApp after coming back.
+const orderKey = (productId) => `fay:product-order:${productId}`
+
+const readSavedOrder = (productId) => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(orderKey(productId)))
+    return saved?.url?.startsWith('https://wa.me/') ? saved : null
+  } catch {
+    return null
+  }
+}
+
+const writeSavedOrder = (productId, order) => {
+  try {
+    if (order) {
+      sessionStorage.setItem(orderKey(productId), JSON.stringify(order))
+    } else {
+      sessionStorage.removeItem(orderKey(productId))
+    }
+  } catch {
+    // Storage can be unavailable (private mode); the on-screen link still works.
+  }
+}
+
+const toList = (value) => (Array.isArray(value) ? value.filter(Boolean) : [])
+
+const normalizeProduct = (item) => ({
+  ...item,
+  price: Number(item.price) || 0,
+  oldPrice: Number(item.oldPrice) || 0,
+  rating: Number(item.rating) || 0,
+  reviewCount: Number(item.reviewCount) || 0,
+  images: toList(item.images),
+  notes: toList(item.notes),
+  topNotes: toList(item.topNotes),
+  heartNotes: toList(item.heartNotes),
+  baseNotes: toList(item.baseNotes),
+  variants: toList(item.variants),
+})
+
+const validateDetails = ({ name, phone, address }) => {
+  const errors = {}
+  const digits = phone.replace(/\D/g, '')
+
+  if (name.trim().length < 2) errors.name = 'Enter your full name.'
+  if (
+    !/^\+?[\d\s()-]+$/.test(phone.trim()) ||
+    digits.length < 10 ||
+    digits.length > 15
+  ) {
+    errors.phone = 'Enter a valid phone number, e.g. 0801 234 5678.'
+  }
+  if (address.trim().length < 8) {
+    errors.address = 'Enter your street address and city or state.'
+  }
+
+  return errors
+}
+
+function FieldError({ id, message }) {
+  if (!message) return null
+  return (
+    <p id={id} className="mt-1 text-[11px] text-[#9C4A3B]">
+      {message}
+    </p>
+  )
+}
+
+function StatusScreen({ children }) {
+  return (
+    <main className="flex min-h-[70vh] items-center justify-center bg-[#F8F6F1] px-5">
+      {children}
+    </main>
+  )
+}
+
 export default function ProductDetails() {
   const { id } = useParams()
 
-  const addToCart = useCartStore((state) => state.addToCart)
-  const wishlistItems = useWishlistStore((state) => state.items)
-  const toggleWishlist = useWishlistStore((state) => state.toggleWishlist)
-
   const [catalog, setCatalog] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [status, setStatus] = useState('loading')
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
 
     const loadCatalog = async () => {
-      setLoading(true)
+      setStatus('loading')
       try {
         const res = await fetch(`${API_BASE}/products`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
         })
-        const json = await res.json().catch(() => null)
+        const json = await res.json()
         if (
-          active &&
-          res.ok &&
-          json?.success &&
-          Array.isArray(json?.data?.products)
+          !res.ok ||
+          !json?.success ||
+          !Array.isArray(json.data?.products)
         ) {
-          setCatalog(json.data.products)
+          throw new Error('Could not load products')
         }
+        if (!active) return
+        setCatalog(json.data.products.filter(Boolean).map(normalizeProduct))
+        setStatus('ready')
       } catch {
-        if (active) setCatalog([])
+        if (active) setStatus('error')
       } finally {
-        if (active) setLoading(false)
+        clearTimeout(timeout)
       }
     }
 
     loadCatalog()
     return () => {
       active = false
+      clearTimeout(timeout)
+      controller.abort()
     }
-  }, [])
+  }, [reloadKey])
 
-  const wishlistIds = useMemo(
-    () => wishlistItems.map((item) => item.id),
-    [wishlistItems]
-  )
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [id])
 
   const product = useMemo(
     () => catalog.find((item) => String(item.id) === String(id)),
     [catalog, id]
   )
 
-  const trackedProductViewRef = useRef('')
-
-  useEffect(() => {
-    if (!product) return
-
-    const productId = String(product.id)
-
-    if (trackedProductViewRef.current === productId) return
-
-    trackedProductViewRef.current = productId
-
-    trackEvent('product_viewed', {
-      product_id: productId,
-      product_name: product.name,
-      category: product.category || '',
-      price: Number(product.price) || 0,
-      currency: 'NGN',
-    })
-  }, [product])
-
-  const variants = useMemo(() => {
-    if (!product) return []
-
-    if (Array.isArray(product.variants) && product.variants.length > 0) {
-      return product.variants
-    }
-
-    return [
-      {
-        id: 'default',
-        label: product.size || 'Standard Bottle',
-        price: Number(product.price) || 0,
-        oldPrice: product.oldPrice ? Number(product.oldPrice) : 0,
-        inStock: product.inStock !== false,
-      },
-    ]
-  }, [product])
-
-  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0)
-  const [quantity, setQuantity] = useState(1)
-  const [activeImage, setActiveImage] = useState(0)
-  const [isZoomed, setIsZoomed] = useState(false)
-  const [added, setAdded] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [openAccordion, setOpenAccordion] = useState('story')
-
-  // WhatsApp checkout modal state (matches Cart flow)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [customerName, setCustomerName] = useState('')
-  const [customerPhone, setCustomerPhone] = useState('')
-  const [deliveryAddress, setDeliveryAddress] = useState('')
-  const [orderNote, setOrderNote] = useState('')
-  const [formError, setFormError] = useState('')
-  const [touchedFields, setTouchedFields] = useState({})
-  const [checkoutLoading, setCheckoutLoading] = useState(false)
-
-  const nameInputRef = useRef(null)
-  const phoneInputRef = useRef(null)
-  const addressInputRef = useRef(null)
-  const didAutoFocusRef = useRef(false)
-
-  useEffect(() => {
-    setSelectedVariantIdx(0)
-    setQuantity(1)
-    setActiveImage(0)
-    setIsZoomed(false)
-    setAdded(false)
-  }, [id])
-
-  // Focus once on modal open only — never re-run while typing on mobile
-  useEffect(() => {
-    if (!modalOpen) {
-      didAutoFocusRef.current = false
-      return
-    }
-
-    if (!didAutoFocusRef.current) {
-      didAutoFocusRef.current = true
-      const focusTimer = window.setTimeout(() => {
-        if (!customerName.trim()) {
-          nameInputRef.current?.focus()
-        } else if (!customerPhone.trim()) {
-          phoneInputRef.current?.focus()
-        } else if (!deliveryAddress.trim()) {
-          addressInputRef.current?.focus()
-        } else {
-          nameInputRef.current?.focus()
-        }
-      }, 80)
-
-      return () => window.clearTimeout(focusTimer)
-    }
-  }, [modalOpen, customerName, customerPhone, deliveryAddress])
-
-  useEffect(() => {
-    if (!modalOpen) return
-
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && !checkoutLoading) {
-        setModalOpen(false)
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [modalOpen, checkoutLoading])
-
-  const activeVariant = variants[selectedVariantIdx] || variants[0]
-
-  const unitPrice = Number(activeVariant?.price ?? product?.price ?? 0)
-  const comparePrice = Number(activeVariant?.oldPrice ?? product?.oldPrice ?? 0)
-
-  const inStock =
-    product?.inStock !== false && activeVariant?.inStock !== false
-
-  const images = useMemo(() => {
-    if (!product) return []
-
-    const list = product.images?.length
-      ? product.images
-      : [product.image]
-
-    return list.filter(Boolean)
-  }, [product])
-
-  const isWishlisted = product
-    ? wishlistItems.some((item) => String(item.id) === String(product.id))
-    : false
-
-  const handleToggleWishlist = (targetProduct = product) => {
-    if (!targetProduct) return
-
-    const alreadySaved = wishlistItems.some(
-      (item) => String(item.id) === String(targetProduct.id)
-    )
-
-    toggleWishlist(targetProduct)
-
-    trackEvent(
-      alreadySaved ? 'wishlist_removed' : 'wishlist_added',
-      {
-        product_id: String(targetProduct.id),
-        product_name: targetProduct.name,
-      }
-    )
-
-    if (alreadySaved) {
-      toast.info(`${targetProduct.name} removed from wishlist.`)
-    } else {
-      toast.success(`${targetProduct.name} saved to wishlist.`)
-    }
-  }
-
-  const relatedProducts = useMemo(() => {
-    if (!product) return []
-
-    return catalog
-      .filter(
-        (item) =>
-          String(item.id) !== String(product.id) &&
-          (item.scentFamily === product.scentFamily ||
-            item.category === product.category)
-      )
-      .slice(0, 4)
-  }, [catalog, product])
-
-  const hasPyramidNotes = Boolean(
-    product?.topNotes?.length ||
-      product?.heartNotes?.length ||
-      product?.baseNotes?.length
-  )
-
-  const handlePrevImage = () => {
-    setIsZoomed(false)
-    setActiveImage((prev) => (prev === 0 ? images.length - 1 : prev - 1))
-  }
-
-  const handleNextImage = () => {
-    setIsZoomed(false)
-    setActiveImage((prev) => (prev === images.length - 1 ? 0 : prev + 1))
-  }
-
-  const handleAddToCart = () => {
-    if (!product || !inStock || added) return
-
-    const itemToAdd = {
-      ...product,
-      price: unitPrice,
-      size: activeVariant?.label || product.size || 'Standard',
-      selectedSize: activeVariant?.label || product.size || 'Standard',
-      variantId: activeVariant?.id || 'default',
-    }
-
-    addToCart(itemToAdd, quantity)
-
-    trackEvent('add_to_cart', {
-      product_id: String(product.id),
-      product_name: product.name,
-      quantity,
-      price: unitPrice,
-      value: unitPrice * quantity,
-      currency: 'NGN',
-      variant: activeVariant?.label || product.size || 'Standard',
-    })
-
-    setAdded(true)
-    toast.success(`${product.name} added to shopping bag.`)
-
-    setTimeout(() => {
-      setAdded(false)
-    }, 1800)
-  }
-
-  const openWhatsAppModal = () => {
-    if (!product || !inStock || checkoutLoading) return
-
-    trackEvent('checkout_started', {
-      checkout_type: 'whatsapp',
-      product_id: String(product.id),
-      product_name: product.name,
-      quantity,
-      value: unitPrice * quantity,
-      currency: 'NGN',
-    })
-
-    setFormError('')
-    setModalOpen(true)
-  }
-
-  const markTouched = (field) => {
-    setTouchedFields((prev) => ({ ...prev, [field]: true }))
-  }
-
-  const handleConfirmWhatsAppOrder = async (e) => {
-    e.preventDefault()
-    if (!product || !inStock || checkoutLoading) return
-
-    const trimmedName = customerName.trim()
-    const trimmedPhone = customerPhone.trim()
-    const trimmedAddress = deliveryAddress.trim()
-
-    if (!trimmedName || !trimmedPhone || !trimmedAddress) {
-      trackEvent('checkout_validation_failed', {
-        checkout_type: 'whatsapp',
-        product_id: String(product.id),
-        reason: 'missing_required_fields',
-      })
-
-      setTouchedFields({
-        name: true,
-        phone: true,
-        address: true,
-      })
-      setFormError(
-        'Please complete your name, phone number, and delivery address.'
-      )
-
-      if (!trimmedName) {
-        nameInputRef.current?.focus()
-      } else if (!trimmedPhone) {
-        phoneInputRef.current?.focus()
-      } else {
-        addressInputRef.current?.focus()
-      }
-      return
-    }
-
-    setFormError('')
-    setCheckoutLoading(true)
-
-    const sizeLabel = activeVariant?.label || product.size || 'Standard Size'
-    const lineTotal = unitPrice * quantity
-
-    try {
-      const orderPayload = {
-        customerName: trimmedName,
-        phone: trimmedPhone,
-        address: trimmedAddress,
-        note: orderNote.trim(),
-        items: [
-          {
-            productId: product.id,
-            name: product.name,
-            quantity,
-            price: unitPrice,
-          },
-        ],
-      }
-
-      const res = await fetch(`${API_BASE}/orders`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(orderPayload),
-      })
-
-      const data = await res.json().catch(() => null)
-      if (!res.ok || data?.success === false) {
-        throw new Error(
-          data?.message ||
-            data?.data?.message ||
-            'Unable to create your order before redirecting to WhatsApp.'
-        )
-      }
-
-      const createdOrder = data?.data?.order
-      const orderRef = createdOrder?.number || createdOrder?.id || ''
-
-      if (createdOrder?.id) {
-        attributeOrder(createdOrder.id)
-      }
-
-      const noteLine = orderNote.trim()
-        ? `\n   Gift / Extra Note: ${orderNote.trim()}`
-        : ''
-
-      const orderRefLine = orderRef ? `Order Reference: #${orderRef}` : ''
-
-      const message = [
-        "Hello Fay'sParfique! I'd like to place an order.",
-        orderRefLine,
-        '',
-        'CUSTOMER DETAILS',
-        '--------------------------------',
-        `Name: ${trimmedName}`,
-        `Phone: ${trimmedPhone}`,
-        `Delivery Address: ${trimmedAddress}${noteLine}`,
-        '',
-        'MY ORDER',
-        '--------------------------------',
-        `1. ${product.name}\n   Size: ${sizeLabel}\n   Quantity: ${quantity}\n   Unit Price: ${formatPrice(unitPrice)}\n   Subtotal: ${formatPrice(lineTotal)}`,
-        '',
-        '--------------------------------',
-        `Total Items: ${quantity}`,
-        `Estimated Total: ${formatPrice(lineTotal)}`,
-        '',
-        'Please confirm product availability and delivery fees.',
-        'Thank you!',
-      ]
-        .filter((line, idx, arr) => {
-          if (line === '' && arr[idx - 1] === '') return false
-          return true
-        })
-        .join('\n')
-
-      const baseUrl = WHATSAPP_NUMBER.trim()
-        ? `https://wa.me/${WHATSAPP_NUMBER.trim()}`
-        : 'https://wa.me/'
-
-      const whatsappUrl = `${baseUrl}?text=${encodeURIComponent(message)}`
-
-      setOrderNote('')
-      setModalOpen(false)
-      toast.success(
-        orderRef
-          ? `Order #${orderRef} created. Redirecting to WhatsApp...`
-          : 'Order created. Redirecting to WhatsApp...'
-      )
-
-      const openedWindow = window.open(
-        whatsappUrl,
-        '_blank',
-        'noopener,noreferrer'
-      )
-
-      trackEvent('whatsapp_redirected', {
-        checkout_type: 'whatsapp',
-        product_id: String(product.id),
-        order_id: String(createdOrder?.id || ''),
-      })
-
-      if (!openedWindow) {
-        window.location.href = whatsappUrl
-      }
-    } catch (err) {
-      const msg = err.message || 'Could not create order.'
-      setFormError(msg)
-      toast.error(msg)
-    } finally {
-      setCheckoutLoading(false)
-    }
-  }
-
-  const handleShare = async () => {
-    const shareUrl = window.location.href
-
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: `${product.name} | Fay'sParfique`,
-          text:
-            product.description ||
-            `Discover ${product.name} at Fay'sParfique`,
-          url: shareUrl,
-        })
-
-        trackEvent('product_shared', {
-          product_id: String(product.id),
-          method: 'native_share',
-        })
-
-        return
-      }
-    } catch {
-      // Fallback to clipboard
-    }
-
-    try {
-      await navigator.clipboard.writeText(shareUrl)
-
-      trackEvent('product_shared', {
-        product_id: String(product.id),
-        method: 'clipboard',
-      })
-
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    } catch {
-      // Clipboard unavailable
-    }
-  }
-
-  const toggleAccordion = (key) => {
-    setOpenAccordion((prev) => (prev === key ? null : key))
-  }
-
-  const isNameInvalid = touchedFields.name && !customerName.trim()
-  const isPhoneInvalid = touchedFields.phone && !customerPhone.trim()
-  const isAddressInvalid = touchedFields.address && !deliveryAddress.trim()
-
-  if (loading) {
+  if (status === 'loading') {
     return (
-      <main className="flex min-h-[70vh] items-center justify-center bg-[#F8F6F1] px-5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#8A8174]">
+      <StatusScreen>
+        <p
+          role="status"
+          className="animate-pulse text-[11px] font-semibold uppercase tracking-[0.22em] text-[#8A8174]"
+        >
           Loading fragrance details...
         </p>
-      </main>
+      </StatusScreen>
+    )
+  }
+
+  if (status === 'error') {
+    return (
+      <StatusScreen>
+        <div
+          role="alert"
+          className="max-w-md border border-[#E6DED2] bg-[#FCFBF8] px-8 py-12 text-center"
+        >
+          <AlertCircle
+            size={28}
+            strokeWidth={1.5}
+            className="mx-auto mb-4 text-[#B18B50]"
+          />
+          <h1 className="font-serif text-2xl font-normal text-[#171512]">
+            We couldn’t load this fragrance
+          </h1>
+          <p className="mt-3 text-[13px] leading-relaxed text-[#756C60]">
+            Please check your connection and try again.
+          </p>
+          <button
+            type="button"
+            onClick={() => setReloadKey((key) => key + 1)}
+            className="mt-7 inline-flex items-center gap-2.5 bg-[#171512] px-7 py-3.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#E8D5B2]"
+          >
+            <RotateCcw size={14} />
+            Try Again
+          </button>
+        </div>
+      </StatusScreen>
     )
   }
 
   if (!product) {
     return (
-      <main className="flex min-h-[70vh] items-center justify-center bg-[#F8F6F1] px-5">
+      <StatusScreen>
         <div className="max-w-md border border-[#E6DED2] bg-[#FCFBF8] px-8 py-12 text-center shadow-[0_20px_50px_rgba(23,21,18,0.04)]">
           <Sparkles
             size={28}
@@ -563,9 +261,498 @@ export default function ProductDetails() {
             Explore Collection
           </Link>
         </div>
-      </main>
+      </StatusScreen>
     )
   }
+
+  // The key gives each product fresh size, quantity, gallery and form state.
+  return <ProductView key={product.id} product={product} catalog={catalog} />
+}
+
+function ProductView({ product, catalog }) {
+  const addToCart = useCartStore((state) => state.addToCart)
+  const wishlistItems = useWishlistStore((state) => state.items)
+  const toggleWishlist = useWishlistStore((state) => state.toggleWishlist)
+  const prefersReducedMotion = useReducedMotion()
+
+  const wishlistIds = useMemo(
+    () => wishlistItems.map((item) => item.id),
+    [wishlistItems]
+  )
+
+  const trackedViewRef = useRef(false)
+
+  useEffect(() => {
+    if (trackedViewRef.current) return
+    trackedViewRef.current = true
+
+    track('product_viewed', {
+      product_id: String(product.id),
+      product_name: product.name,
+      category: product.category || '',
+      price: product.price,
+      currency: 'NGN',
+    })
+  }, [product])
+
+  const variants = useMemo(() => {
+    if (product.variants.length > 0) return product.variants
+
+    return [
+      {
+        id: 'default',
+        label: product.size || 'Standard Bottle',
+        price: product.price,
+        oldPrice: product.oldPrice,
+        inStock: product.inStock !== false,
+      },
+    ]
+  }, [product])
+
+  // Start on the first size that can actually be bought.
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(() =>
+    Math.max(
+      0,
+      variants.findIndex((variant) => variant.inStock !== false)
+    )
+  )
+  const [quantity, setQuantity] = useState(1)
+  const [activeImage, setActiveImage] = useState(0)
+  const [isZoomed, setIsZoomed] = useState(false)
+  const [added, setAdded] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [openAccordion, setOpenAccordion] = useState('story')
+  const [savedOrder, setSavedOrder] = useState(() => readSavedOrder(product.id))
+  const [orderUncertain, setOrderUncertain] = useState(false)
+
+  // WhatsApp checkout modal state (matches Cart flow)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [customerName, setCustomerName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [deliveryAddress, setDeliveryAddress] = useState('')
+  const [orderNote, setOrderNote] = useState('')
+  const [formError, setFormError] = useState('')
+  const [touchedFields, setTouchedFields] = useState({})
+  const [checkoutLoading, setCheckoutLoading] = useState(false)
+
+  const nameInputRef = useRef(null)
+  const phoneInputRef = useRef(null)
+  const addressInputRef = useRef(null)
+  const dialogRef = useRef(null)
+  const submittingRef = useRef(false)
+
+  useEffect(() => {
+    if (!added) return
+    const timer = setTimeout(() => setAdded(false), 1800)
+    return () => clearTimeout(timer)
+  }, [added])
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  // Modal: lock page scroll, focus the first field, restore focus on close.
+  useEffect(() => {
+    if (!modalOpen) return
+
+    const previousFocus = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    nameInputRef.current?.focus({ preventScroll: true })
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      previousFocus?.focus?.({ preventScroll: true })
+    }
+  }, [modalOpen])
+
+  // Modal: close on Escape and keep Tab focus inside the dialog.
+  useEffect(() => {
+    if (!modalOpen) return
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        if (!submittingRef.current) setModalOpen(false)
+        return
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return
+
+      const focusable = dialogRef.current.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])'
+      )
+      if (!focusable.length) return
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const inside = dialogRef.current.contains(document.activeElement)
+
+      if (event.shiftKey && (!inside || document.activeElement === first)) {
+        event.preventDefault()
+        last.focus()
+      } else if (
+        !event.shiftKey &&
+        (!inside || document.activeElement === last)
+      ) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [modalOpen])
+
+  const activeVariant = variants[selectedVariantIdx] || variants[0]
+
+  const unitPrice = Number(activeVariant?.price) || product.price
+  // A variant only shows a discount from its own old price.
+  const comparePrice = Number(activeVariant?.oldPrice) || 0
+  const sizeLabel = activeVariant?.label || product.size || 'Standard'
+
+  // A missing price must never become a free order.
+  const inStock =
+    unitPrice > 0 &&
+    product.inStock !== false &&
+    activeVariant?.inStock !== false
+
+  const images = useMemo(
+    () =>
+      product.images.length
+        ? product.images
+        : [product.image].filter(Boolean),
+    [product]
+  )
+
+  const isWishlisted = wishlistItems.some(
+    (item) => String(item.id) === String(product.id)
+  )
+
+  const handleToggleWishlist = (targetProduct = product) => {
+    if (!targetProduct) return
+
+    const alreadySaved = wishlistItems.some(
+      (item) => String(item.id) === String(targetProduct.id)
+    )
+
+    toggleWishlist(targetProduct)
+
+    track(
+      alreadySaved ? 'wishlist_removed' : 'wishlist_added',
+      {
+        product_id: String(targetProduct.id),
+        product_name: targetProduct.name,
+      }
+    )
+
+    if (alreadySaved) {
+      toast.info(`${targetProduct.name} removed from wishlist.`)
+    } else {
+      toast.success(`${targetProduct.name} saved to wishlist.`)
+    }
+  }
+
+  const relatedProducts = useMemo(
+    () =>
+      catalog
+        .filter(
+          (item) =>
+            String(item.id) !== String(product.id) &&
+            ((product.scentFamily &&
+              item.scentFamily === product.scentFamily) ||
+              (product.category && item.category === product.category))
+        )
+        .slice(0, 4),
+    [catalog, product]
+  )
+
+  const hasPyramidNotes = Boolean(
+    product.topNotes.length ||
+      product.heartNotes.length ||
+      product.baseNotes.length
+  )
+
+  const handlePrevImage = () => {
+    setIsZoomed(false)
+    setActiveImage((prev) => (prev === 0 ? images.length - 1 : prev - 1))
+  }
+
+  const handleNextImage = () => {
+    setIsZoomed(false)
+    setActiveImage((prev) => (prev === images.length - 1 ? 0 : prev + 1))
+  }
+
+  const handleAddToCart = () => {
+    if (!inStock || added) return
+
+    addToCart(
+      {
+        ...product,
+        price: unitPrice,
+        size: sizeLabel,
+        selectedSize: sizeLabel,
+        variantId: activeVariant?.id || 'default',
+      },
+      quantity
+    )
+
+    setAdded(true)
+    toast.success(`${product.name} added to shopping bag.`)
+
+    track('add_to_cart', {
+      product_id: String(product.id),
+      product_name: product.name,
+      quantity,
+      price: unitPrice,
+      value: unitPrice * quantity,
+      currency: 'NGN',
+      variant: sizeLabel,
+    })
+  }
+
+  const changeQuantity = (step) => {
+    const next = Math.min(MAX_QUANTITY, Math.max(1, quantity + step))
+    if (next === quantity) return
+
+    setQuantity(next)
+    track('product_quantity_changed', {
+      product_id: String(product.id),
+      quantity: next,
+    })
+  }
+
+  const openWhatsAppModal = () => {
+    if (!inStock || checkoutLoading) return
+
+    track('checkout_started', {
+      checkout_type: 'whatsapp',
+      product_id: String(product.id),
+      product_name: product.name,
+      quantity,
+      value: unitPrice * quantity,
+      currency: 'NGN',
+    })
+
+    setFormError('')
+    setOrderUncertain(false)
+    setModalOpen(true)
+  }
+
+  const markTouched = (field) => {
+    setTouchedFields((prev) => ({ ...prev, [field]: true }))
+  }
+
+  const fieldErrors = validateDetails({
+    name: customerName,
+    phone: customerPhone,
+    address: deliveryAddress,
+  })
+
+  const handleConfirmWhatsAppOrder = async (e) => {
+    e.preventDefault()
+    // A ref blocks a double submit before React has re-rendered.
+    if (!inStock || submittingRef.current) return
+
+    if (Object.keys(fieldErrors).length) {
+      track('checkout_validation_failed', {
+        checkout_type: 'whatsapp',
+        product_id: String(product.id),
+        reason: 'invalid_required_fields',
+      })
+
+      setTouchedFields({ name: true, phone: true, address: true })
+
+      if (fieldErrors.name) nameInputRef.current?.focus()
+      else if (fieldErrors.phone) phoneInputRef.current?.focus()
+      else addressInputRef.current?.focus()
+      return
+    }
+
+    const trimmedName = customerName.trim()
+    const trimmedPhone = customerPhone.trim()
+    const trimmedAddress = deliveryAddress.trim()
+    const trimmedNote = orderNote.trim()
+    const lineTotal = unitPrice * quantity
+
+    submittingRef.current = true
+    setFormError('')
+    setOrderUncertain(false)
+    setCheckoutLoading(true)
+
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+
+    try {
+      const orderPayload = {
+        customerName: trimmedName,
+        phone: trimmedPhone,
+        address: trimmedAddress,
+        note: trimmedNote,
+        items: [
+          {
+            productId: product.id,
+            variantId: activeVariant?.id || null,
+            size: sizeLabel,
+            name: product.name,
+            quantity,
+            price: unitPrice,
+          },
+        ],
+      }
+
+      let res
+      let data
+      try {
+        res = await fetch(`${API_BASE}/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(orderPayload),
+          signal: controller.signal,
+        })
+        data = await res.json().catch(() => null)
+      } catch (error) {
+        // The request may have reached the server before the connection failed.
+        error.uncertain = true
+        throw error
+      }
+
+      if (!res.ok || !data || data.success === false) {
+        const error = new Error(
+          data?.message ||
+            data?.data?.message ||
+            'We couldn’t create your order. Please try again.'
+        )
+        // A server error or unreadable reply doesn't prove nothing was saved.
+        if (res.status >= 500 || (res.ok && !data)) error.uncertain = true
+        throw error
+      }
+
+      const createdOrder = data.data?.order
+      const orderRef = createdOrder?.number || createdOrder?.id || ''
+
+      const message = [
+        "Hello Fay'sParfique! I'd like to place an order.",
+        ...(orderRef ? [`Order Reference: #${orderRef}`] : []),
+        '',
+        'CUSTOMER DETAILS',
+        '--------------------------------',
+        `Name: ${trimmedName}`,
+        `Phone: ${trimmedPhone}`,
+        `Delivery Address: ${trimmedAddress}`,
+        ...(trimmedNote ? [`Gift / Extra Note: ${trimmedNote}`] : []),
+        '',
+        'MY ORDER',
+        '--------------------------------',
+        `1. ${product.name}\n   Size: ${sizeLabel}\n   Quantity: ${quantity}\n   Unit Price: ${formatPrice(unitPrice)}\n   Subtotal: ${formatPrice(lineTotal)}`,
+        '',
+        '--------------------------------',
+        `Total Items: ${quantity}`,
+        `Estimated Total: ${formatPrice(lineTotal)}`,
+        '',
+        'Please confirm product availability and delivery fees.',
+        'Thank you!',
+      ].join('\n')
+
+      const order = {
+        ref: orderRef,
+        summary: `${product.name} (${sizeLabel}) × ${quantity}`,
+        url: whatsappLink(message),
+      }
+
+      writeSavedOrder(product.id, order)
+      setSavedOrder(order)
+      setOrderNote('')
+      setModalOpen(false)
+      toast.success(
+        orderRef
+          ? `Order #${orderRef} created. Opening WhatsApp...`
+          : 'Order created. Opening WhatsApp...'
+      )
+
+      if (createdOrder?.id) {
+        safely(() => attributeOrder(createdOrder.id))
+      }
+      track('whatsapp_redirected', {
+        checkout_type: 'whatsapp',
+        product_id: String(product.id),
+        order_id: String(createdOrder?.id || ''),
+      })
+
+      // Same-tab navigation: popup blockers stop new tabs opened after a request.
+      window.location.assign(order.url)
+    } catch (error) {
+      const msg = error.uncertain
+        ? 'We couldn’t confirm your order. Please check with us on WhatsApp before trying again, so it isn’t placed twice.'
+        : error.message
+      setOrderUncertain(Boolean(error.uncertain))
+      setFormError(msg)
+      toast.error(msg)
+
+      track('order_creation_failed', {
+        checkout_type: 'whatsapp',
+        product_id: String(product.id),
+      })
+    } finally {
+      clearTimeout(timeout)
+      submittingRef.current = false
+      setCheckoutLoading(false)
+    }
+  }
+
+  const dismissSavedOrder = () => {
+    writeSavedOrder(product.id, null)
+    setSavedOrder(null)
+  }
+
+  const handleShare = async () => {
+    const shareUrl = window.location.href
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${product.name} | Fay'sParfique`,
+          text:
+            product.description ||
+            `Discover ${product.name} at Fay'sParfique`,
+          url: shareUrl,
+        })
+
+        track('product_shared', {
+          product_id: String(product.id),
+          method: 'native_share',
+        })
+
+        return
+      }
+    } catch (error) {
+      // Closing the share sheet is not a failure.
+      if (error?.name === 'AbortError') return
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+
+      track('product_shared', {
+        product_id: String(product.id),
+        method: 'clipboard',
+      })
+
+      setCopied(true)
+    } catch {
+      toast.error('Couldn’t copy the link. Copy it from the address bar.')
+    }
+  }
+
+  const toggleAccordion = (key) => {
+    setOpenAccordion((prev) => (prev === key ? null : key))
+  }
+
+  const isNameInvalid = Boolean(touchedFields.name && fieldErrors.name)
+  const isPhoneInvalid = Boolean(touchedFields.phone && fieldErrors.phone)
+  const isAddressInvalid = Boolean(
+    touchedFields.address && fieldErrors.address
+  )
 
   const collectionLabel =
     product.category === 'men'
@@ -584,7 +771,10 @@ export default function ProductDetails() {
   return (
     <>
       <Helmet>
-        <title>{product.name} | Fay'sParfique</title>
+        <title>{`${product.name} | Fay'sParfique`}</title>
+        <meta property="og:title" content={product.name} />
+        <meta property="og:type" content="product" />
+        {images[0] && <meta property="og:image" content={images[0]} />}
         <meta
           name="description"
           content={
@@ -614,10 +804,13 @@ export default function ProductDetails() {
 
               {product.scentFamily && (
                 <>
-                  <ChevronRight size={12} className="text-[#C2B6A3]" />
+                  <ChevronRight
+                    size={12}
+                    className="hidden text-[#C2B6A3] sm:block"
+                  />
 
                   <Link
-                    to={`/shop?scent=${encodeURIComponent(product.scentFamily)}`}
+                    to={`/shop?search=${encodeURIComponent(product.scentFamily)}`}
                     className="hidden transition-colors hover:text-[#171512] sm:inline"
                   >
                     {product.scentFamily}
@@ -671,6 +864,7 @@ export default function ProductDetails() {
                           setIsZoomed(false)
                           setActiveImage(index)
                         }}
+                        aria-current={active ? 'true' : undefined}
                         aria-label={`View image ${index + 1} of ${product.name}`}
                         className={`group relative aspect-[4/5] w-16 shrink-0 overflow-hidden border transition-all duration-200 sm:w-full ${
                           active
@@ -697,24 +891,34 @@ export default function ProductDetails() {
                     isZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
                   }`}
                 >
-                  <AnimatePresence mode="wait">
-                    <motion.img
-                      key={images[activeImage]}
-                      src={images[activeImage]}
-                      alt={product.name}
-                      initial={{ opacity: 0.35, scale: 1.02 }}
-                      animate={{
-                        opacity: 1,
-                        scale: isZoomed ? 1.55 : 1,
-                      }}
-                      exit={{ opacity: 0.35 }}
-                      transition={{
-                        duration: 0.35,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                      className="h-full w-full select-none object-cover"
-                    />
-                  </AnimatePresence>
+                  {images.length > 0 ? (
+                    <AnimatePresence mode="wait">
+                      <motion.img
+                        key={images[activeImage]}
+                        src={images[activeImage]}
+                        alt={product.name}
+                        initial={
+                          prefersReducedMotion
+                            ? false
+                            : { opacity: 0.35, scale: 1.02 }
+                        }
+                        animate={{
+                          opacity: 1,
+                          scale: isZoomed ? 1.55 : 1,
+                        }}
+                        exit={{ opacity: 0.35 }}
+                        transition={{
+                          duration: prefersReducedMotion ? 0 : 0.35,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        className="h-full w-full select-none object-cover"
+                      />
+                    </AnimatePresence>
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center">
+                      <ShoppingBag size={40} className="text-[#B18B50]" />
+                    </div>
+                  )}
 
                   {/* Badges */}
                   <div className="pointer-events-none absolute left-4 top-4 flex flex-col gap-2">
@@ -796,14 +1000,16 @@ export default function ProductDetails() {
 
                 <div className="mt-3 flex items-center justify-between text-[10px] tracking-[0.14em] text-[#8A8174]">
                   <span>
-                    {isZoomed
-                      ? 'Click image to reset zoom'
-                      : 'Click image to inspect bottle detail'}
+                    {images.length > 0 &&
+                      (isZoomed
+                        ? 'Click image to reset zoom'
+                        : 'Click image to inspect bottle detail')}
                   </span>
 
                   {images.length > 1 && (
                     <span className="tabular-nums">
-                      0{activeImage + 1} / 0{images.length}
+                      {String(activeImage + 1).padStart(2, '0')} /{' '}
+                      {String(images.length).padStart(2, '0')}
                     </span>
                   )}
                 </div>
@@ -832,13 +1038,23 @@ export default function ProductDetails() {
 
             {/* Rating and Availability */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              {product.rating ? (
+              {product.rating > 0 ? (
                 <div className="flex items-center gap-2 text-[11px] text-[#756C60]">
                   <span
-                    className="tracking-[0.12em] text-[#B18B50]"
+                    role="img"
+                    className="relative inline-block tracking-[0.12em] text-[#DDD4C6]"
                     aria-label={`Rated ${product.rating} out of 5`}
                   >
                     ★★★★★
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap text-[#B18B50]"
+                      style={{
+                        width: `${Math.min(100, (product.rating / 5) * 100)}%`,
+                      }}
+                    >
+                      ★★★★★
+                    </span>
                   </span>
                   <span className="font-medium text-[#171512]">
                     {product.rating}
@@ -912,12 +1128,13 @@ export default function ProductDetails() {
                         key={variant.id || variant.label}
                         type="button"
                         disabled={!variantAvailable}
+                        aria-pressed={selected}
                         onClick={() => {
                           setSelectedVariantIdx(idx)
                           setQuantity(1)
                           setAdded(false)
 
-                          trackEvent('product_variant_selected', {
+                          track('product_variant_selected', {
                             product_id: String(product.id),
                             variant_id: String(variant.id || 'default'),
                             variant_label: variant.label,
@@ -938,7 +1155,7 @@ export default function ProductDetails() {
                             selected ? 'text-[#E8D5B2]' : 'text-[#81796E]'
                           }`}
                         >
-                          {formatPrice(variant.price)}
+                          {formatPrice(Number(variant.price) || product.price)}
                         </span>
                       </button>
                     )
@@ -964,20 +1181,7 @@ export default function ProductDetails() {
               <div className="inline-flex h-12 items-center border border-[#DDD4C6] bg-[#FCFBF8]">
                 <button
                   type="button"
-                  onClick={() => {
-                    setQuantity((prev) => {
-                      const next = Math.max(1, prev - 1)
-
-                      if (next !== prev) {
-                        trackEvent('product_quantity_changed', {
-                          product_id: String(product.id),
-                          quantity: next,
-                        })
-                      }
-
-                      return next
-                    })
-                  }}
+                  onClick={() => changeQuantity(-1)}
                   disabled={quantity <= 1 || !inStock}
                   aria-label="Decrease quantity"
                   className="flex h-full w-12 items-center justify-center text-[#514A40] transition-colors hover:bg-[#F0ECE3] hover:text-[#171512] disabled:opacity-30"
@@ -991,19 +1195,8 @@ export default function ProductDetails() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setQuantity((prev) => {
-                      const next = prev + 1
-
-                      trackEvent('product_quantity_changed', {
-                        product_id: String(product.id),
-                        quantity: next,
-                      })
-
-                      return next
-                    })
-                  }}
-                  disabled={!inStock}
+                  onClick={() => changeQuantity(1)}
+                  disabled={!inStock || quantity >= MAX_QUANTITY}
                   aria-label="Increase quantity"
                   className="flex h-full w-12 items-center justify-center text-[#514A40] transition-colors hover:bg-[#F0ECE3] hover:text-[#171512] disabled:opacity-30"
                 >
@@ -1043,6 +1236,33 @@ export default function ProductDetails() {
                 Order via WhatsApp
               </button>
             </div>
+
+            {savedOrder && (
+              <div
+                role="status"
+                className="mt-3 border border-[#B18B50] bg-[#F4EFE4] p-4 text-[12px] leading-relaxed text-[#514A40]"
+              >
+                <p className="font-semibold text-[#171512]">
+                  Order {savedOrder.ref ? `#${savedOrder.ref} ` : ''}saved
+                </p>
+                <p className="mt-1">
+                  {savedOrder.summary}. Send the WhatsApp message so we can
+                  confirm availability and delivery.
+                </p>
+                <div className="mt-2 flex gap-5 text-[10px] font-semibold uppercase tracking-[0.16em]">
+                  <a href={savedOrder.url} className="underline">
+                    Open WhatsApp
+                  </a>
+                  <button
+                    type="button"
+                    onClick={dismissSavedOrder}
+                    className="uppercase"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Wishlist Toggle Button */}
             <button
@@ -1085,14 +1305,16 @@ export default function ProductDetails() {
                 </p>
               </div>
 
-              <div>
-                <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
-                  Concentration
-                </p>
-                <p className="mt-1 text-[12px] font-medium text-[#171512]">
-                  {product.concentration || 'Eau de Parfum'}
-                </p>
-              </div>
+              {product.concentration && (
+                <div>
+                  <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
+                    Concentration
+                  </p>
+                  <p className="mt-1 text-[12px] font-medium text-[#171512]">
+                    {product.concentration}
+                  </p>
+                </div>
+              )}
 
               <div>
                 <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[#A18454]">
@@ -1105,7 +1327,7 @@ export default function ProductDetails() {
             </div>
 
             {/* Fragrance Notes */}
-            {(hasPyramidNotes || product.notes?.length > 0) && (
+            {(hasPyramidNotes || product.notes.length > 0) && (
               <div className="mt-7 border-t border-[#E6DED2] pt-6">
                 <div className="mb-3.5 flex items-center gap-2">
                   <Wind size={14} className="text-[#B18B50]" />
@@ -1170,6 +1392,7 @@ export default function ProductDetails() {
                 <button
                   type="button"
                   onClick={() => toggleAccordion('story')}
+                  aria-expanded={openAccordion === 'story'}
                   className="flex w-full items-center justify-between py-4 text-left text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]"
                 >
                   <span>The Scent Profile</span>
@@ -1193,6 +1416,7 @@ export default function ProductDetails() {
                 <button
                   type="button"
                   onClick={() => toggleAccordion('wear')}
+                  aria-expanded={openAccordion === 'wear'}
                   className="flex w-full items-center justify-between py-4 text-left text-[10px] font-semibold uppercase tracking-[0.2em] text-[#171512]"
                 >
                   <span className="inline-flex items-center gap-2">
@@ -1321,7 +1545,7 @@ export default function ProductDetails() {
         )}
 
         {/* Mobile Sticky Action Bar */}
-        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-[#E2DACB] bg-[#FCFBF8]/95 px-3.5 py-2.5 backdrop-blur-md lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-[#E2DACB] bg-[#FCFBF8]/95 px-3.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
           <div className="min-w-0">
             <p className="truncate text-[9.5px] uppercase tracking-[0.14em] text-[#81796E]">
               {activeVariant?.label || product.size || 'Standard'} · Qty {quantity}
@@ -1387,7 +1611,8 @@ export default function ProductDetails() {
         {/* Pop-Up Modal to Collect Name, Phone & Address Before WhatsApp Redirect */}
         {modalOpen && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
+            ref={dialogRef}
+            className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="product-whatsapp-modal-title"
@@ -1399,7 +1624,7 @@ export default function ProductDetails() {
             />
 
             {/* Modal Card */}
-            <div className="relative z-10 max-h-[88vh] w-full max-w-md overflow-y-auto overscroll-contain border border-[#E2DACB] bg-[#FCFBF8] p-5 text-[#171512] shadow-[0_24px_70px_rgba(17,16,14,0.28)] sm:p-7">
+            <div className="relative z-10 max-h-[88dvh] w-full max-w-md overflow-y-auto overscroll-contain border border-[#E2DACB] bg-[#FCFBF8] p-5 text-[#171512] shadow-[0_24px_70px_rgba(17,16,14,0.28)] sm:p-7">
               {/* Modal Header */}
               <div className="flex items-start justify-between gap-4 border-b border-[#EAE3D7] pb-4">
                 <div>
@@ -1454,7 +1679,21 @@ export default function ProductDetails() {
                       size={15}
                       className="mt-0.5 shrink-0 text-[#9C4A3B]"
                     />
-                    <span>{formError}</span>
+                    <span>
+                      {formError}
+                      {orderUncertain && (
+                        <a
+                          href={whatsappLink(
+                            `Hello! Please check whether my order for ${product.name} was received. Name: ${customerName.trim()}, Phone: ${customerPhone.trim()}`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 block font-semibold underline"
+                        >
+                          Check on WhatsApp
+                        </a>
+                      )}
+                    </span>
                   </div>
                 )}
 
@@ -1469,6 +1708,12 @@ export default function ProductDetails() {
                   <input
                     ref={nameInputRef}
                     id="pd-modal-customer-name"
+                    maxLength={80}
+                    required
+                    aria-invalid={isNameInvalid}
+                    aria-describedby={
+                      isNameInvalid ? 'pd-modal-customer-name-error' : undefined
+                    }
                     type="text"
                     autoComplete="name"
                     value={customerName}
@@ -1484,6 +1729,10 @@ export default function ProductDetails() {
                         : 'border-[#DDD4C6] focus:border-[#B18B50]'
                     }`}
                   />
+                  <FieldError
+                    id="pd-modal-customer-name-error"
+                    message={isNameInvalid && fieldErrors.name}
+                  />
                 </div>
 
                 {/* Phone Number */}
@@ -1497,6 +1746,12 @@ export default function ProductDetails() {
                   <input
                     ref={phoneInputRef}
                     id="pd-modal-customer-phone"
+                    maxLength={24}
+                    required
+                    aria-invalid={isPhoneInvalid}
+                    aria-describedby={
+                      isPhoneInvalid ? 'pd-modal-customer-phone-error' : undefined
+                    }
                     type="tel"
                     inputMode="tel"
                     autoComplete="tel"
@@ -1506,12 +1761,16 @@ export default function ProductDetails() {
                       setCustomerPhone(e.target.value)
                       if (formError) setFormError('')
                     }}
-                    placeholder="e.g. 0701 238 7409"
+                    placeholder="e.g. 0801 234 5678"
                     className={`mt-1.5 h-11 w-full border bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[13px] ${
                       isPhoneInvalid
                         ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
                         : 'border-[#DDD4C6] focus:border-[#B18B50]'
                     }`}
+                  />
+                  <FieldError
+                    id="pd-modal-customer-phone-error"
+                    message={isPhoneInvalid && fieldErrors.phone}
                   />
                 </div>
 
@@ -1526,6 +1785,12 @@ export default function ProductDetails() {
                   <textarea
                     ref={addressInputRef}
                     id="pd-modal-delivery-address"
+                    maxLength={300}
+                    required
+                    aria-invalid={isAddressInvalid}
+                    aria-describedby={
+                      isAddressInvalid ? 'pd-modal-delivery-address-error' : undefined
+                    }
                     rows={2}
                     autoComplete="street-address"
                     value={deliveryAddress}
@@ -1541,6 +1806,10 @@ export default function ProductDetails() {
                         : 'border-[#DDD4C6] focus:border-[#B18B50]'
                     }`}
                   />
+                  <FieldError
+                    id="pd-modal-delivery-address-error"
+                    message={isAddressInvalid && fieldErrors.address}
+                  />
                 </div>
 
                 {/* Optional Gift / Delivery Note */}
@@ -1553,6 +1822,7 @@ export default function ProductDetails() {
                   </label>
                   <input
                     id="pd-modal-order-note"
+                    maxLength={300}
                     type="text"
                     value={orderNote}
                     onChange={(e) => setOrderNote(e.target.value)}

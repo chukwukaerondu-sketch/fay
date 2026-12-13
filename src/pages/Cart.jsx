@@ -1,7 +1,6 @@
-
 import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Helmet } from 'react-helmet-async'
 import {
   ArrowLeft,
@@ -16,15 +15,112 @@ import {
   Sparkles,
   AlertCircle,
   X,
+  CheckCircle2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import useCartStore from '../store/cartstore'
-import { formatPrice } from '../data/mockData'
+import { formatPrice } from '../utils/formatPrice'
 import { trackEvent, trackPageView } from '../utils/analytics'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 const WHATSAPP_NUMBER = '2347012387409'
+
+const REQUEST_TIMEOUT_MS = 30000
+const LAST_ORDER_KEY = 'fay:last-order'
+
+// Analytics must never break the cart or make a saved order look like a failure.
+const safely = (fn) => {
+  try {
+    fn()
+  } catch (error) {
+    console.warn('Analytics error', error)
+  }
+}
+const track = (name, data) => safely(() => trackEvent(name, data))
+
+const whatsappLink = (text) =>
+  `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`
+
+// Kept for this browser tab so the customer can reopen WhatsApp after coming back.
+const readLastOrder = () => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(LAST_ORDER_KEY))
+    return saved?.url?.startsWith('https://wa.me/') ? saved : null
+  } catch {
+    return null
+  }
+}
+
+const writeLastOrder = (order) => {
+  try {
+    if (order) sessionStorage.setItem(LAST_ORDER_KEY, JSON.stringify(order))
+    else sessionStorage.removeItem(LAST_ORDER_KEY)
+  } catch {
+    // Storage can be unavailable (private mode); the on-screen link still works.
+  }
+}
+
+const getSizeLabel = (item) =>
+  item.selectedSize || item.size || 'Standard Size'
+
+const getProductPath = (item) =>
+  item.slug ? `/product/${item.id}/${item.slug}` : `/product/${item.id}`
+
+const validateDetails = ({ name, phone, address }) => {
+  const errors = {}
+  const digits = phone.replace(/\D/g, '')
+
+  if (name.trim().length < 2) errors.name = 'Enter your full name.'
+  if (
+    !/^\+?[\d\s()-]+$/.test(phone.trim()) ||
+    digits.length < 10 ||
+    digits.length > 15
+  ) {
+    errors.phone = 'Enter a valid phone number, e.g. 0801 234 5678.'
+  }
+  if (address.trim().length < 8) {
+    errors.address = 'Enter your street address and city or state.'
+  }
+
+  return errors
+}
+
+function CartImage({ src, alt }) {
+  const [failed, setFailed] = useState(false)
+
+  if (!src || failed) {
+    return (
+      <span
+        role="img"
+        aria-label={alt}
+        className="absolute inset-0 flex items-center justify-center"
+      >
+        <ShoppingBag size={22} className="text-[#B18B50]" />
+      </span>
+    )
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+    />
+  )
+}
+
+function FieldError({ id, message }) {
+  if (!message) return null
+  return (
+    <p id={id} className="mt-1 text-[11px] text-[#9C4A3B]">
+      {message}
+    </p>
+  )
+}
 
 const Cart = () => {
   const items = useCartStore((state) => state.items)
@@ -43,65 +139,98 @@ const Cart = () => {
   const [formError, setFormError] = useState('')
   const [touchedFields, setTouchedFields] = useState({})
   const [checkoutLoading, setCheckoutLoading] = useState(false)
+  const [orderUncertain, setOrderUncertain] = useState(false)
+  const [lastOrder, setLastOrder] = useState(readLastOrder)
+  const [confirmingClear, setConfirmingClear] = useState(false)
+  const prefersReducedMotion = useReducedMotion()
 
   const nameInputRef = useRef(null)
   const phoneInputRef = useRef(null)
   const addressInputRef = useRef(null)
-  const didAutoFocusRef = useRef(false)
+  const dialogRef = useRef(null)
+  const submittingRef = useRef(false)
+  const viewTrackedRef = useRef(false)
 
   const subtotal = getCartTotal()
   const itemCount = getCartCount()
 
   // Analytics: Track cart page view once.
   useEffect(() => {
-    trackPageView({
-      page_type: 'cart',
-    })
+    if (viewTrackedRef.current) return
+    viewTrackedRef.current = true
 
-    trackEvent('cart_viewed', {
+    safely(() => trackPageView({ page_type: 'cart' }))
+    track('cart_viewed', {
       item_count: itemCount,
       value: subtotal,
       currency: 'NGN',
     })
-  }, [])
+  }, [itemCount, subtotal])
 
-  // Focus once when modal opens so typing on mobile isn't interrupted
+  // A new bag replaces the previous order's confirmation.
   useEffect(() => {
-    if (!modalOpen) {
-      didAutoFocusRef.current = false
-      return
+    if (items.length && lastOrder) {
+      writeLastOrder(null)
+      setLastOrder(null)
     }
+  }, [items.length, lastOrder])
 
-    if (!didAutoFocusRef.current) {
-      didAutoFocusRef.current = true
-      const focusTimer = setTimeout(() => {
-        if (!customerName.trim()) {
-          nameInputRef.current?.focus()
-        } else if (!customerPhone.trim()) {
-          phoneInputRef.current?.focus()
-        } else if (!deliveryAddress.trim()) {
-          addressInputRef.current?.focus()
-        } else {
-          nameInputRef.current?.focus()
-        }
-      }, 80)
+  useEffect(() => {
+    if (!confirmingClear) return
+    const timer = setTimeout(() => setConfirmingClear(false), 4000)
+    return () => clearTimeout(timer)
+  }, [confirmingClear])
 
-      return () => clearTimeout(focusTimer)
+  // Modal: lock page scroll, focus the first field, restore focus on close.
+  useEffect(() => {
+    if (!modalOpen) return
+
+    const previousFocus = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    nameInputRef.current?.focus({ preventScroll: true })
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      previousFocus?.focus?.({ preventScroll: true })
     }
-  }, [modalOpen, customerName, customerPhone, deliveryAddress])
+  }, [modalOpen])
 
+  // Modal: close on Escape and keep Tab focus inside the dialog.
   useEffect(() => {
     if (!modalOpen) return
 
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && !checkoutLoading) {
-        setModalOpen(false)
+      if (event.key === 'Escape') {
+        if (!submittingRef.current) setModalOpen(false)
+        return
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return
+
+      const focusable = dialogRef.current.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])'
+      )
+      if (!focusable.length) return
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const inside = dialogRef.current.contains(document.activeElement)
+
+      if (event.shiftKey && (!inside || document.activeElement === first)) {
+        event.preventDefault()
+        last.focus()
+      } else if (
+        !event.shiftKey &&
+        (!inside || document.activeElement === last)
+      ) {
+        event.preventDefault()
+        first.focus()
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [modalOpen, checkoutLoading])
+  }, [modalOpen])
 
   // Supports carts containing multiple sizes of the same perfume.
   const getItemIdentifier = (item) => ({
@@ -114,7 +243,7 @@ const Cart = () => {
 
     increaseQuantity(identifier.id, identifier.variantId)
 
-    trackEvent('cart_quantity_increased', {
+    track('cart_quantity_increased', {
       product_id: item.id,
       product_name: item.name,
       variant_id: identifier.variantId,
@@ -131,7 +260,7 @@ const Cart = () => {
 
     decreaseQuantity(identifier.id, identifier.variantId)
 
-    trackEvent('cart_quantity_decreased', {
+    track('cart_quantity_decreased', {
       product_id: item.id,
       product_name: item.name,
       variant_id: identifier.variantId,
@@ -146,7 +275,7 @@ const Cart = () => {
 
     removeFromCart(identifier.id, identifier.variantId)
 
-    trackEvent('cart_item_removed', {
+    track('cart_item_removed', {
       product_id: item.id,
       product_name: item.name,
       variant_id: identifier.variantId,
@@ -158,7 +287,7 @@ const Cart = () => {
   const openCheckoutModal = () => {
     if (!items.length || checkoutLoading) return
 
-    trackEvent('checkout_started', {
+    track('checkout_started', {
       checkout_method: 'whatsapp',
       item_count: itemCount,
       value: subtotal,
@@ -166,6 +295,7 @@ const Cart = () => {
     })
 
     setFormError('')
+    setOrderUncertain(false)
     setModalOpen(true)
   }
 
@@ -173,114 +303,113 @@ const Cart = () => {
     setTouchedFields((prev) => ({ ...prev, [field]: true }))
   }
 
+  const fieldErrors = validateDetails({
+    name: customerName,
+    phone: customerPhone,
+    address: deliveryAddress,
+  })
+
   const handleConfirmWhatsAppOrder = async (e) => {
     e.preventDefault()
-    if (!items.length || checkoutLoading) return
+    // A ref blocks a double submit before React has re-rendered.
+    if (!items.length || submittingRef.current) return
+
+    if (Object.keys(fieldErrors).length) {
+      track('checkout_validation_failed', {
+        checkout_method: 'whatsapp',
+        missing_name: Boolean(fieldErrors.name),
+        missing_phone: Boolean(fieldErrors.phone),
+        missing_address: Boolean(fieldErrors.address),
+      })
+
+      setTouchedFields({ name: true, phone: true, address: true })
+
+      if (fieldErrors.name) nameInputRef.current?.focus()
+      else if (fieldErrors.phone) phoneInputRef.current?.focus()
+      else addressInputRef.current?.focus()
+      return
+    }
 
     const trimmedName = customerName.trim()
     const trimmedPhone = customerPhone.trim()
     const trimmedAddress = deliveryAddress.trim()
+    const trimmedNote = orderNote.trim()
 
-    if (!trimmedName || !trimmedPhone || !trimmedAddress) {
-      trackEvent('checkout_validation_failed', {
-        checkout_method: 'whatsapp',
-        missing_name: !trimmedName,
-        missing_phone: !trimmedPhone,
-        missing_address: !trimmedAddress,
-      })
-
-      setTouchedFields({
-        name: true,
-        phone: true,
-        address: true,
-      })
-      setFormError(
-        'Please complete your name, phone number, and delivery address.'
-      )
-
-      if (!trimmedName) {
-        nameInputRef.current?.focus()
-      } else if (!trimmedPhone) {
-        phoneInputRef.current?.focus()
-      } else {
-        addressInputRef.current?.focus()
-      }
-      return
-    }
-
+    submittingRef.current = true
     setFormError('')
+    setOrderUncertain(false)
     setCheckoutLoading(true)
+
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
 
     try {
       const orderPayload = {
         customerName: trimmedName,
         phone: trimmedPhone,
         address: trimmedAddress,
-        note: orderNote.trim(),
+        note: trimmedNote,
         items: items.map((item) => ({
           productId: item.id,
+          variantId: item.variantId || null,
+          size: item.selectedSize || item.size || null,
           name: item.name,
           quantity: item.quantity || 1,
           price: Number(item.price) || 0,
         })),
       }
 
-      const res = await fetch(`${API_BASE}/orders`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(orderPayload),
-      })
-
-      const data = await res.json().catch(() => null)
-      if (!res.ok || data?.success === false) {
-        throw new Error(
-          data?.message ||
-            data?.data?.message ||
-            'Unable to create your order before redirecting to WhatsApp.'
-        )
+      let res
+      let data
+      try {
+        res = await fetch(`${API_BASE}/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(orderPayload),
+          signal: controller.signal,
+        })
+        data = await res.json().catch(() => null)
+      } catch (error) {
+        // The request may have reached the server before the connection failed.
+        error.uncertain = true
+        throw error
       }
 
-      const createdOrder = data?.data?.order
+      if (!res.ok || !data || data.success === false) {
+        const error = new Error(
+          data?.message ||
+            data?.data?.message ||
+            'We couldn’t create your order. Please try again.'
+        )
+        // A server error or unreadable reply doesn't prove nothing was saved.
+        if (res.status >= 500 || (res.ok && !data)) error.uncertain = true
+        throw error
+      }
+
+      const createdOrder = data.data?.order
       const orderRef = createdOrder?.number || createdOrder?.id || ''
 
-      // Analytics: Order creation is not confirmation of payment.
-      trackEvent('order_created', {
-        order_id: createdOrder?.id || null,
-        order_number: createdOrder?.number || null,
-        item_count: itemCount,
-        checkout_method: 'whatsapp',
-        currency: 'NGN',
-      })
-
       const orderDetails = items
-        .map((item, index) => {
-          const sizeLabel = item.selectedSize || item.size || 'Standard Size'
-
-          return (
+        .map(
+          (item, index) =>
             `${index + 1}. ${item.name}\n` +
-            `   Size: ${sizeLabel}\n` +
-            `   Quantity: ${item.quantity}\n` +
+            `   Size: ${getSizeLabel(item)}\n` +
+            `   Quantity: ${item.quantity || 1}\n` +
             `   Unit Price: ${formatPrice(item.price)}\n` +
-            `   Subtotal: ${formatPrice(item.price * item.quantity)}`
-          )
-        })
+            `   Subtotal: ${formatPrice(item.price * (item.quantity || 1))}`
+        )
         .join('\n\n')
-
-      const noteLine = orderNote.trim()
-        ? `\n   Gift / Extra Note: ${orderNote.trim()}`
-        : ''
-
-      const orderRefLine = orderRef ? `Order Reference: #${orderRef}\n` : ''
 
       const message = [
         "Hello Fay'sParfique! I'd like to place an order.",
-        orderRefLine ? orderRefLine.trim() : '',
+        ...(orderRef ? [`Order Reference: #${orderRef}`] : []),
         '',
         'CUSTOMER DETAILS',
         '--------------------------------',
         `Name: ${trimmedName}`,
         `Phone: ${trimmedPhone}`,
-        `Delivery Address: ${trimmedAddress}${noteLine}`,
+        `Delivery Address: ${trimmedAddress}`,
+        ...(trimmedNote ? [`Gift / Extra Note: ${trimmedNote}`] : []),
         '',
         'MY ORDER',
         '--------------------------------',
@@ -292,67 +421,64 @@ const Cart = () => {
         '',
         'Please confirm product availability and delivery fees.',
         'Thank you!',
-      ]
-        .filter((line, idx, arr) => {
-          if (line === '' && arr[idx - 1] === '') return false
-          return true
-        })
-        .join('\n')
+      ].join('\n')
 
-      const baseUrl = WHATSAPP_NUMBER.trim()
-        ? `https://wa.me/${WHATSAPP_NUMBER.trim()}`
-        : 'https://wa.me/'
+      const order = { ref: orderRef, url: whatsappLink(message) }
 
-      const whatsappUrl = `${baseUrl}?text=${encodeURIComponent(message)}`
-
+      // Save the link before emptying the bag, so it can't be lost.
+      writeLastOrder(order)
+      setLastOrder(order)
       clearCart()
       setOrderNote('')
       setModalOpen(false)
       toast.success(
         orderRef
-          ? `Order #${orderRef} created. Redirecting to WhatsApp...`
-          : 'Order created. Redirecting to WhatsApp...'
+          ? `Order #${orderRef} created. Opening WhatsApp...`
+          : 'Order created. Opening WhatsApp...'
       )
 
-      const openedWindow = window.open(
-        whatsappUrl,
-        '_blank',
-        'noopener,noreferrer'
-      )
-
-      // Analytics: WhatsApp redirect is not a completed purchase.
-      trackEvent('whatsapp_redirected', {
+      // Analytics: Neither event means the order has been paid for.
+      const orderEvent = {
         order_id: createdOrder?.id || null,
         order_number: createdOrder?.number || null,
         item_count: itemCount,
         checkout_method: 'whatsapp',
-      })
-
-      if (!openedWindow) {
-        window.location.href = whatsappUrl
       }
-    } catch (err) {
-      const msg = err.message || 'Could not create order.'
+      track('order_created', { ...orderEvent, currency: 'NGN' })
+      track('whatsapp_redirected', orderEvent)
+
+      // Same-tab navigation: popup blockers stop new tabs opened after a request.
+      window.location.assign(order.url)
+    } catch (error) {
+      const msg = error.uncertain
+        ? 'We couldn’t confirm your order. Please check with us on WhatsApp before trying again, so it isn’t placed twice.'
+        : error.message
+      setOrderUncertain(Boolean(error.uncertain))
       setFormError(msg)
       toast.error(msg)
 
-      trackEvent('order_creation_failed', {
+      track('order_creation_failed', {
         checkout_method: 'whatsapp',
         item_count: itemCount,
       })
     } finally {
+      clearTimeout(timeout)
+      submittingRef.current = false
       setCheckoutLoading(false)
     }
   }
 
-  const isNameInvalid = touchedFields.name && !customerName.trim()
-  const isPhoneInvalid = touchedFields.phone && !customerPhone.trim()
-  const isAddressInvalid = touchedFields.address && !deliveryAddress.trim()
+  const isNameInvalid = Boolean(touchedFields.name && fieldErrors.name)
+  const isPhoneInvalid = Boolean(touchedFields.phone && fieldErrors.phone)
+  const isAddressInvalid = Boolean(
+    touchedFields.address && fieldErrors.address
+  )
 
   return (
     <>
       <Helmet>
         <title>Shopping Bag | Fay'sParfique</title>
+        <meta name="robots" content="noindex" />
         <meta
           name="description"
           content="Review your selected fragrances and place your order with Fay'sParfique."
@@ -392,12 +518,48 @@ const Cart = () => {
               </div>
 
               <p className="hidden text-[11px] font-medium uppercase tracking-[0.18em] text-[#777168] tabular-nums sm:block">
-                {itemCount} {itemCount === 1 ? 'Fragrance' : 'Fragrances'}
+                {itemCount} {itemCount === 1 ? 'Item' : 'Items'}
               </p>
             </div>
           </header>
 
-          {items.length === 0 ? (
+          {items.length === 0 && lastOrder ? (
+            /* Order saved */
+            <div className="mx-auto flex max-w-lg flex-col items-center border border-[#E6DED2] bg-[#FCFBF8] px-5 py-12 text-center sm:px-6 sm:py-14">
+              <CheckCircle2
+                size={36}
+                strokeWidth={1.35}
+                className="mb-4 text-[#B18B50]"
+              />
+              <h2 className="font-serif text-2xl font-normal text-[#171512] sm:text-3xl">
+                Your order is saved
+              </h2>
+              {lastOrder.ref && (
+                <p className="mt-2 text-[13px] font-semibold tabular-nums">
+                  Order #{lastOrder.ref}
+                </p>
+              )}
+              <p className="mt-2.5 mb-7 max-w-sm text-[13px] leading-[1.8] text-[#756C60]">
+                Send the prepared WhatsApp message so we can confirm
+                availability and delivery fees. If WhatsApp didn’t open, use
+                the button below.
+              </p>
+              <a
+                href={lastOrder.url}
+                className="inline-flex min-h-[48px] w-full max-w-[260px] items-center justify-center gap-2.5 bg-[#171512] px-6 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#E8D5B2]"
+              >
+                <MessageCircle size={15} />
+                Open WhatsApp
+              </a>
+              <Link
+                to="/shop"
+                onClick={() => writeLastOrder(null)}
+                className="mt-4 inline-flex min-h-[36px] items-center text-[10px] font-semibold uppercase tracking-[0.18em] text-[#A18454] underline underline-offset-4"
+              >
+                Continue Shopping
+              </Link>
+            </div>
+          ) : items.length === 0 ? (
             /* Empty Bag */
             <motion.div
               initial={{ opacity: 0, y: 14 }}
@@ -449,8 +611,7 @@ const Cart = () => {
                 <div className="space-y-3.5 sm:space-y-0 sm:divide-y sm:divide-[#E2DACB] sm:border-b sm:border-[#E2DACB]">
                   <AnimatePresence initial={false}>
                     {items.map((item) => {
-                      const sizeLabel =
-                        item.selectedSize || item.size || 'Standard Size'
+                      const sizeLabel = getSizeLabel(item)
 
                       const rowKey = `${item.id}-${
                         item.variantId || item.selectedSize || 'default'
@@ -459,36 +620,29 @@ const Cart = () => {
                       return (
                         <motion.article
                           key={rowKey}
-                          layout
-                          initial={{ opacity: 0, y: 10 }}
+                          layout={!prefersReducedMotion}
+                          initial={
+                            prefersReducedMotion ? false : { opacity: 0, y: 10 }
+                          }
                           animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, x: -20 }}
+                          exit={
+                            prefersReducedMotion
+                              ? undefined
+                              : { opacity: 0, x: -20 }
+                          }
                           transition={{ duration: 0.22 }}
                           className="border border-[#E6DED2] bg-[#FCFBF8] p-3.5 shadow-[0_8px_24px_rgba(23,21,18,0.03)] sm:grid sm:grid-cols-[1fr_135px_125px] sm:items-center sm:gap-5 sm:border-x-0 sm:border-t-0 sm:bg-transparent sm:px-0 sm:py-7 sm:shadow-none"
                         >
                           {/* Product Information */}
                           <div className="flex min-w-0 gap-3.5 sm:gap-5">
                             <Link
-                              to={`/product/${item.id}`}
+                              to={getProductPath(item)}
                               className="group relative h-24 w-20 shrink-0 overflow-hidden border border-[#EAE3D7] bg-[#EFECE6] sm:h-36 sm:w-28"
                             >
-                              <img
-                                src={item.image || item.images?.[0] || ''}
+                              <CartImage
+                                src={item.image || item.images?.[0]}
                                 alt={item.name}
-                                onError={(e) => {
-                                  e.currentTarget.style.display = 'none'
-                                }}
-                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                               />
-
-                              {!item.image && !item.images?.[0] && (
-                                <div className="absolute inset-0 flex items-center justify-center">
-                                  <ShoppingBag
-                                    size={22}
-                                    className="text-[#B18B50]"
-                                  />
-                                </div>
-                              )}
                             </Link>
 
                             <div className="flex min-w-0 flex-1 flex-col justify-between sm:justify-center">
@@ -500,7 +654,7 @@ const Cart = () => {
                                 </p>
 
                                 <Link
-                                  to={`/product/${item.id}`}
+                                  to={getProductPath(item)}
                                   className="mt-1 block truncate font-serif text-lg font-normal leading-snug text-[#171512] transition-colors hover:text-[#A18454] sm:text-xl"
                                 >
                                   {item.name}
@@ -589,7 +743,12 @@ const Cart = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      trackEvent('cart_cleared', {
+                      if (!confirmingClear) {
+                        setConfirmingClear(true)
+                        return
+                      }
+                      setConfirmingClear(false)
+                      track('cart_cleared', {
                         item_count: itemCount,
                         value: subtotal,
                         currency: 'NGN',
@@ -599,7 +758,7 @@ const Cart = () => {
                     }}
                     className="min-h-[36px] text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8E867B] transition-colors hover:text-[#9C4A3B]"
                   >
-                    Clear Bag
+                    {confirmingClear ? 'Tap again to clear' : 'Clear Bag'}
                   </button>
 
                   <Link
@@ -650,6 +809,7 @@ const Cart = () => {
 
                     <textarea
                       id="cart-order-note"
+                      maxLength={300}
                       rows={2}
                       value={orderNote}
                       onChange={(e) => setOrderNote(e.target.value)}
@@ -718,7 +878,7 @@ const Cart = () => {
 
         {/* Mobile Sticky Checkout */}
         {items.length > 0 && (
-          <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t border-[#DFD6C7] bg-[#FCFBF8]/95 px-4 py-3 shadow-[0_-8px_24px_rgba(23,21,18,0.06)] backdrop-blur-md lg:hidden">
+          <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t border-[#DFD6C7] bg-[#FCFBF8]/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(23,21,18,0.06)] backdrop-blur-md lg:hidden">
             <div className="min-w-0">
               <p className="truncate text-[9px] font-semibold uppercase tracking-[0.16em] text-[#81796E]">
                 Total ({itemCount} {itemCount === 1 ? 'item' : 'items'})
@@ -744,7 +904,8 @@ const Cart = () => {
         {/* Pop-Up Modal to Collect Name, Phone & Address Before WhatsApp Redirect */}
         {modalOpen && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
+            ref={dialogRef}
+            className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="whatsapp-checkout-modal-title"
@@ -756,7 +917,7 @@ const Cart = () => {
             />
 
             {/* Modal Card */}
-            <div className="relative z-10 max-h-[88vh] w-full max-w-md overflow-y-auto overscroll-contain border border-[#E2DACB] bg-[#FCFBF8] p-5 text-[#171512] shadow-[0_24px_70px_rgba(17,16,14,0.28)] sm:p-7">
+            <div className="relative z-10 max-h-[88dvh] w-full max-w-md overflow-y-auto overscroll-contain border border-[#E2DACB] bg-[#FCFBF8] p-5 text-[#171512] shadow-[0_24px_70px_rgba(17,16,14,0.28)] sm:p-7">
               {/* Modal Header */}
               <div className="flex items-start justify-between gap-4 border-b border-[#EAE3D7] pb-4">
                 <div>
@@ -789,7 +950,7 @@ const Cart = () => {
               {/* Compact Bag Strip */}
               <div className="mt-4 flex items-center justify-between border border-[#EAE3D7] bg-[#F8F6F1] px-3.5 py-2.5 text-xs">
                 <span className="text-[#6F665B]">
-                  {itemCount} {itemCount === 1 ? 'fragrance' : 'fragrances'} in bag
+                  {itemCount} {itemCount === 1 ? 'item' : 'items'} in bag
                 </span>
                 <span className="font-semibold text-[#171512] tabular-nums">
                   {formatPrice(subtotal)}
@@ -811,7 +972,21 @@ const Cart = () => {
                       size={15}
                       className="mt-0.5 shrink-0 text-[#9C4A3B]"
                     />
-                    <span>{formError}</span>
+                    <span>
+                      {formError}
+                      {orderUncertain && (
+                        <a
+                          href={whatsappLink(
+                            `Hello! Please check whether my order was received. Name: ${customerName.trim()}, Phone: ${customerPhone.trim()}`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 block font-semibold underline"
+                        >
+                          Check on WhatsApp
+                        </a>
+                      )}
+                    </span>
                   </div>
                 )}
 
@@ -821,11 +996,17 @@ const Cart = () => {
                     htmlFor="modal-customer-name"
                     className="block text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#514A40]"
                   >
-                    Full Name <span className="text-[#9C4A3B">*</span>
+                    Full Name <span className="text-[#9C4A3B]">*</span>
                   </label>
                   <input
                     ref={nameInputRef}
                     id="modal-customer-name"
+                    maxLength={80}
+                    required
+                    aria-invalid={isNameInvalid}
+                    aria-describedby={
+                      isNameInvalid ? 'modal-customer-name-error' : undefined
+                    }
                     type="text"
                     autoComplete="name"
                     value={customerName}
@@ -841,6 +1022,10 @@ const Cart = () => {
                         : 'border-[#DDD4C6] focus:border-[#B18B50]'
                     }`}
                   />
+                  <FieldError
+                    id="modal-customer-name-error"
+                    message={isNameInvalid && fieldErrors.name}
+                  />
                 </div>
 
                 {/* Phone Number */}
@@ -854,6 +1039,12 @@ const Cart = () => {
                   <input
                     ref={phoneInputRef}
                     id="modal-customer-phone"
+                    maxLength={24}
+                    required
+                    aria-invalid={isPhoneInvalid}
+                    aria-describedby={
+                      isPhoneInvalid ? 'modal-customer-phone-error' : undefined
+                    }
                     type="tel"
                     inputMode="tel"
                     autoComplete="tel"
@@ -863,12 +1054,16 @@ const Cart = () => {
                       setCustomerPhone(e.target.value)
                       if (formError) setFormError('')
                     }}
-                    placeholder="e.g. 0701 238 7409"
+                    placeholder="e.g. 0801 234 5678"
                     className={`mt-1.5 h-11 w-full border bg-[#F8F6F1] px-3.5 text-base text-[#171512] placeholder-[#9B9285] transition-colors focus:bg-white focus:outline-none sm:text-[13px] ${
                       isPhoneInvalid
                         ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
                         : 'border-[#DDD4C6] focus:border-[#B18B50]'
                     }`}
+                  />
+                  <FieldError
+                    id="modal-customer-phone-error"
+                    message={isPhoneInvalid && fieldErrors.phone}
                   />
                 </div>
 
@@ -883,6 +1078,12 @@ const Cart = () => {
                   <textarea
                     ref={addressInputRef}
                     id="modal-delivery-address"
+                    maxLength={300}
+                    required
+                    aria-invalid={isAddressInvalid}
+                    aria-describedby={
+                      isAddressInvalid ? 'modal-delivery-address-error' : undefined
+                    }
                     rows={2}
                     autoComplete="street-address"
                     value={deliveryAddress}
@@ -897,6 +1098,10 @@ const Cart = () => {
                         ? 'border-[#9C4A3B] focus:border-[#9C4A3B]'
                         : 'border-[#DDD4C6] focus:border-[#B18B50]'
                     }`}
+                  />
+                  <FieldError
+                    id="modal-delivery-address-error"
+                    message={isAddressInvalid && fieldErrors.address}
                   />
                 </div>
 

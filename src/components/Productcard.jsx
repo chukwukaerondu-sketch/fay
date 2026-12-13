@@ -7,11 +7,13 @@ import {
   Star,
   Check,
   ArrowUpRight,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import useCartStore from '../store/cartstore'
 import useWishlistStore from '../store/wishliststore'
+import { trackEvent } from '../utils/analytics'
 
 const formatPrice = (amount) => {
   const numeric = Number(amount)
@@ -21,31 +23,33 @@ const formatPrice = (amount) => {
   })}`
 }
 
+// Analytics must never stop a customer adding to the bag or wishlist.
+const track = (name, data) => {
+  try {
+    trackEvent(name, data)
+  } catch (error) {
+    console.warn('Analytics error', error)
+  }
+}
+
 export default function ProductCard({ product }) {
   const prefersReducedMotion = useReducedMotion()
   const [added, setAdded] = useState(false)
   const [isCtaHovered, setIsCtaHovered] = useState(false)
-  const [imgError, setImgError] = useState(false)
+  // Remembering which image failed means a new image gets its own attempt.
+  const [failedImage, setFailedImage] = useState(null)
   const timerRef = useRef(null)
 
   const addToCart = useCartStore((state) => state.addToCart)
   const toggleWishlist = useWishlistStore((state) => state.toggleWishlist)
 
   const isWishlisted = useWishlistStore((state) =>
-    product ? state.items.some((item) => item.id === product.id) : false
+    product
+      ? state.items.some((item) => String(item.id) === String(product.id))
+      : false
   )
 
-  useEffect(() => {
-    setImgError(false)
-  }, [product?.id, product?.image])
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-      }
-    }
-  }, [])
+  useEffect(() => () => clearTimeout(timerRef.current), [])
 
   if (!product) return null
 
@@ -57,38 +61,61 @@ export default function ProductCard({ product }) {
     scentFamily,
     fragranceFamily,
     audience,
-    price,
-    oldPrice,
     size,
     concentration,
-    notes = [],
+    notes,
     image,
     bestseller,
     isNew,
-    inStock = true,
     rating,
     reviewCount,
   } = product
 
   const productUrl = slug ? `/product/${id}/${slug}` : `/product/${id}`
   const family = scentFamily || fragranceFamily
-  const bottleSize = size || '100ml'
+
+  // Same variant rules as the product page, so both add the same cart line.
+  const variants = Array.isArray(product.variants)
+    ? product.variants.filter(Boolean)
+    : []
+  const needsSizeChoice = variants.length > 1
+  const variant = variants.length === 1 ? variants[0] : null
+  const availableVariants = variants.filter((item) => item.inStock !== false)
+
+  const variantPrices = (
+    availableVariants.length ? availableVariants : variants
+  )
+    .map((item) => Number(item.price) || Number(product.price) || 0)
+    .filter((value) => value > 0)
+
+  const price = variantPrices.length
+    ? Math.min(...variantPrices)
+    : Number(product.price) || 0
+  const oldPrice = needsSizeChoice
+    ? 0
+    : Number(variant ? variant.oldPrice : product.oldPrice) || 0
+
+  const sizeLabel = variant?.label || size || 'Standard Bottle'
+  const bottleSize = needsSizeChoice ? '' : variant?.label || size || ''
+  const nameWithSize = bottleSize ? `${name} (${bottleSize})` : name
+
+  // A missing price must never become a free order.
+  const inStock =
+    price > 0 &&
+    product.inStock !== false &&
+    (variants.length === 0 || availableVariants.length > 0)
 
   const audienceLabel =
     {
       men: 'For Him',
       women: 'For Her',
       unisex: 'Unisex',
-    }[audience?.toLowerCase()] || audience
+    }[String(audience || '').toLowerCase()] || audience
 
-  const hasDiscount =
-    oldPrice !== null &&
-    oldPrice !== undefined &&
-    Number(oldPrice) > Number(price)
-
+  const hasDiscount = oldPrice > price
   const discountPercent = hasDiscount
-    ? Math.round(((Number(oldPrice) - Number(price)) / Number(oldPrice)) * 100)
-    : null
+    ? Math.round(((oldPrice - price) / oldPrice) * 100)
+    : 0
 
   const notesSummary =
     Array.isArray(notes) && notes.length > 0 ? notes.slice(0, 3).join(' · ') : ''
@@ -99,25 +126,31 @@ export default function ProductCard({ product }) {
 
     if (!inStock || added) return
 
-    const cartProduct = {
-      ...product,
-      size: bottleSize,
-      selectedSize: product.selectedSize || bottleSize,
-    }
-
-    addToCart(cartProduct, 1)
+    addToCart(
+      {
+        ...product,
+        price,
+        size: sizeLabel,
+        selectedSize: sizeLabel,
+        variantId: variant?.id || 'default',
+      },
+      1
+    )
+    track('add_to_cart', {
+      product_id: String(id),
+      product_name: name,
+      quantity: 1,
+      price,
+      value: price,
+      currency: 'NGN',
+      variant: sizeLabel,
+    })
     setAdded(true)
 
-    toast.success(`${name} (${bottleSize}) added to your bag`)
+    toast.success(`${nameWithSize} added to your bag`)
 
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
-    }
-
-    timerRef.current = setTimeout(() => {
-      setAdded(false)
-      timerRef.current = null
-    }, 1600)
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setAdded(false), 1600)
   }
 
   const handleWishlist = (e) => {
@@ -125,6 +158,10 @@ export default function ProductCard({ product }) {
     e.stopPropagation()
 
     toggleWishlist(product)
+    track(isWishlisted ? 'wishlist_removed' : 'wishlist_added', {
+      product_id: String(id),
+      product_name: name,
+    })
 
     if (isWishlisted) {
       toast.success(`${name} removed from wishlist`)
@@ -164,14 +201,17 @@ export default function ProductCard({ product }) {
       <div className="relative aspect-[4/5] w-full shrink-0 overflow-hidden bg-[#EFECE4]">
         <Link
           to={productUrl}
+          tabIndex={-1}
+          aria-hidden="true"
           className="block h-full w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#B18B50]"
         >
-          {image && !imgError ? (
+          {image && failedImage !== image ? (
             <img
               src={image}
-              alt={`${name}${concentration ? ` - ${concentration}` : ''} - ${bottleSize}`}
+              alt=""
               loading="lazy"
-              onError={() => setImgError(true)}
+              decoding="async"
+              onError={() => setFailedImage(image)}
               className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
             />
           ) : (
@@ -193,7 +233,7 @@ export default function ProductCard({ product }) {
 
         {/* Top-Left Status Badges */}
         <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-col items-start gap-1.5 sm:left-3 sm:top-3">
-          {!inStock && (
+          {!inStock && price > 0 && (
             <span className="rounded-xs bg-[#171512]/90 px-2.5 py-1 text-[8.5px] font-semibold uppercase tracking-[0.18em] text-[#FCFBF8] backdrop-blur-xs">
               Sold Out
             </span>
@@ -211,7 +251,7 @@ export default function ProductCard({ product }) {
             </span>
           )}
 
-          {discountPercent && (
+          {discountPercent > 0 && (
             <span className="rounded-xs border border-[#E2DACB] bg-[#F8F6F1]/95 px-2 py-0.5 text-[9px] font-semibold tabular-nums tracking-wider text-[#8C6A32]">
               -{discountPercent}%
             </span>
@@ -262,6 +302,7 @@ export default function ProductCard({ product }) {
 
             {rating != null && Number(rating) > 0 && (
               <div
+                role="img"
                 className="flex shrink-0 items-center gap-1 text-[#171512] tabular-nums"
                 aria-label={`Rated ${Number(rating).toFixed(1)} out of 5`}
               >
@@ -299,13 +340,13 @@ export default function ProductCard({ product }) {
             {audienceLabel && <span className="text-[#CFC4B0]">•</span>}
 
             <span className="truncate font-medium">
-              {concentration && (
-                <>
-                  {concentration}
-                  <span className="mx-1 text-[#B18B50]">·</span>
-                </>
+              {concentration}
+              {concentration && (bottleSize || needsSizeChoice) && (
+                <span className="mx-1 text-[#B18B50]">·</span>
               )}
-              <span className="uppercase">{bottleSize}</span>
+              <span className="uppercase">
+                {needsSizeChoice ? `${variants.length} sizes` : bottleSize}
+              </span>
             </span>
           </div>
 
@@ -331,7 +372,12 @@ export default function ProductCard({ product }) {
           <div className="flex min-h-[38px] items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[15px] font-semibold tabular-nums tracking-tight text-[#171512] sm:text-[16.5px]">
-                {formatPrice(price)}
+                {needsSizeChoice && (
+                  <span className="mr-1 text-[10px] font-medium text-[#7A7165]">
+                    From
+                  </span>
+                )}
+                {price > 0 ? formatPrice(price) : 'Price on request'}
               </p>
 
               {hasDiscount ? (
@@ -358,45 +404,69 @@ export default function ProductCard({ product }) {
           </div>
 
           {/* Add to Bag CTA */}
-          <button
-            type="button"
-            onClick={handleAdd}
-            disabled={!inStock}
-            onMouseEnter={() => setIsCtaHovered(true)}
-            onMouseLeave={() => setIsCtaHovered(false)}
-            onFocus={() => setIsCtaHovered(true)}
-            onBlur={() => setIsCtaHovered(false)}
-            style={{
-              backgroundColor: ctaBg,
-              color: ctaText,
-              borderColor: !inStock
-                ? '#DCD5C8'
-                : added
-                  ? '#255237'
-                  : isCtaHovered
-                    ? '#C5A46D'
-                    : '#171512',
-            }}
-            className="mt-3 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xs border px-3 text-[9.5px] font-semibold uppercase tracking-[0.18em] transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed sm:text-[10px]"
-          >
-            {added ? (
-              <>
-                <Check size={14} strokeWidth={2.2} style={{ color: ctaText }} />
-                <span style={{ color: ctaText }}>Added to Bag</span>
-              </>
-            ) : (
-              <>
-                <ShoppingBag
-                  size={14}
-                  strokeWidth={1.75}
-                  style={{ color: ctaText }}
-                />
-                <span style={{ color: ctaText }}>
-                  {inStock ? 'Add to Bag' : 'Unavailable'}
-                </span>
-              </>
-            )}
-          </button>
+          {needsSizeChoice && inStock ? (
+            <Link
+              to={productUrl}
+              aria-label={`Choose a size for ${name}`}
+              onMouseEnter={() => setIsCtaHovered(true)}
+              onMouseLeave={() => setIsCtaHovered(false)}
+              onFocus={() => setIsCtaHovered(true)}
+              onBlur={() => setIsCtaHovered(false)}
+              style={{
+                backgroundColor: ctaBg,
+                color: ctaText,
+                borderColor: ctaBg,
+              }}
+              className="mt-3 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xs border px-3 text-[9.5px] font-semibold uppercase tracking-[0.18em] transition-all duration-200 active:scale-[0.98] sm:text-[10px]"
+            >
+              <SlidersHorizontal
+                size={14}
+                strokeWidth={1.75}
+                style={{ color: ctaText }}
+              />
+              <span style={{ color: ctaText }}>Choose Size</span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={handleAdd}
+              disabled={!inStock}
+              onMouseEnter={() => setIsCtaHovered(true)}
+              onMouseLeave={() => setIsCtaHovered(false)}
+              onFocus={() => setIsCtaHovered(true)}
+              onBlur={() => setIsCtaHovered(false)}
+              style={{
+                backgroundColor: ctaBg,
+                color: ctaText,
+                borderColor: !inStock
+                  ? '#DCD5C8'
+                  : added
+                    ? '#255237'
+                    : isCtaHovered
+                      ? '#C5A46D'
+                      : '#171512',
+              }}
+              className="mt-3 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xs border px-3 text-[9.5px] font-semibold uppercase tracking-[0.18em] transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed sm:text-[10px]"
+            >
+              {added ? (
+                <>
+                  <Check size={14} strokeWidth={2.2} style={{ color: ctaText }} />
+                  <span style={{ color: ctaText }}>Added to Bag</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingBag
+                    size={14}
+                    strokeWidth={1.75}
+                    style={{ color: ctaText }}
+                  />
+                  <span style={{ color: ctaText }}>
+                    {inStock ? 'Add to Bag' : 'Unavailable'}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
     </motion.article>
