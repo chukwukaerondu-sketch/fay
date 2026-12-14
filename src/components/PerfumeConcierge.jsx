@@ -847,7 +847,7 @@ export default function PerfumeConcierge() {
           borderColor: isTriggerHovered ? '#E8D5B2' : 'rgba(197, 164, 109, 0.7)',
           color: '#E8D5B2',
         }}
-        className="fixed bottom-5 right-4 z-40 inline-flex items-center gap-2.5 rounded-full border px-4 py-3 text-[11px] font-semibold tracking-[0.06em] shadow-[0_14px_34px_-10px_rgba(23,21,18,0.55)] transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] sm:bottom-6 sm:right-6"
+        className="fixed bottom-20 right-4 z-40 inline-flex items-center gap-2.5 rounded-full border px-4 py-3 text-[11px] font-semibold tracking-[0.06em] shadow-[0_14px_34px_-10px_rgba(23,21,18,0.55)] transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] sm:bottom-6 sm:right-6"
       >
         {open ? (
           <X size={15} style={{ color: '#C5A46D' }} />
