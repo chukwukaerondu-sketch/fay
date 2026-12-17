@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo, useEffect, useCallback, Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
@@ -19,6 +19,7 @@ import {
   Eye,
   Sparkles,
 } from 'lucide-react'
+import { useAdminAuth } from '../context/AdminAuthContext'
 
 const API_BASE = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 
@@ -62,6 +63,7 @@ function StatusBadge({ status }) {
 
 function AdminDashboard() {
   const prefersReducedMotion = useReducedMotion()
+  const { token, logout } = useAdminAuth()
 
   const [period, setPeriod] = useState('Week')
   const [dashboardData, setDashboardData] = useState({
@@ -69,7 +71,7 @@ function AdminDashboard() {
     chart: {
       period: 'Week',
       headline: '₦0',
-      note: 'Live Week order sales',
+      note: 'Paid revenue for the current Week',
       maxLabel: '₦0',
       points: [],
     },
@@ -87,28 +89,54 @@ function AdminDashboard() {
   const [selectedOrderId, setSelectedOrderId] = useState(null)
   const [isAddHovered, setIsAddHovered] = useState(false)
 
-  const loadDashboard = useCallback(async (selectedPeriod) => {
-    setLoading(true)
-    setError('')
-    try {
-      const res = await fetch(
-        `${API_BASE}/dashboard?period=${encodeURIComponent(selectedPeriod)}`,
-        {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
+  const loadDashboard = useCallback(
+    async (selectedPeriod) => {
+      setLoading(true)
+      setError('')
+
+      try {
+        const headers = {
+          Accept: 'application/json',
         }
-      )
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success || !json?.data) {
-        throw new Error('Unable to load dashboard analytics.')
+
+        if (token) {
+          headers.Authorization = `Bearer ${token}`
+        }
+
+        const res = await fetch(
+          `${API_BASE}/dashboard?period=${encodeURIComponent(selectedPeriod)}`,
+          {
+            method: 'GET',
+            headers,
+          }
+        )
+
+        const json = await res.json().catch(() => null)
+
+        if (res.status === 401) {
+          if (typeof logout === 'function') {
+            await logout()
+          }
+          throw new Error(
+            json?.message || 'Your session has expired. Please sign in again.'
+          )
+        }
+
+        if (!res.ok || !json?.success || !json?.data) {
+          throw new Error(
+            json?.message || 'Unable to load dashboard analytics.'
+          )
+        }
+
+        setDashboardData(json.data)
+      } catch (err) {
+        setError(err?.message || 'Failed to load dashboard data.')
+      } finally {
+        setLoading(false)
       }
-      setDashboardData(json.data)
-    } catch (err) {
-      setError(err?.message || 'Failed to load dashboard data.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+    },
+    [token, logout]
+  )
 
   useEffect(() => {
     loadDashboard(period)
@@ -127,16 +155,28 @@ function AdminDashboard() {
 
   const handleExportCsv = () => {
     const rows = [
-      ['Order ID', 'Customer', 'Fragrance', 'Amount', 'Date', 'Status'],
+      [
+        'Order ID',
+        'Customer',
+        'Fragrance',
+        'Amount',
+        'Net Paid',
+        'Refunded',
+        'Date',
+        'Status',
+      ],
       ...visibleOrders.map((o) => [
         o.id,
         o.customer,
         o.product,
         o.amount,
+        o.netPaid ?? o.amount,
+        o.refunded ?? '₦0.00',
         o.date,
         o.status,
       ]),
     ]
+
     const csv = rows
       .map((r) =>
         r.map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(',')
@@ -147,7 +187,10 @@ function AdminDashboard() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.setAttribute('download', `fays-parfique-orders-${period.toLowerCase()}.csv`)
+    link.setAttribute(
+      'download',
+      `fays-parfique-recent-orders-${period.toLowerCase()}.csv`
+    )
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
@@ -340,6 +383,10 @@ function AdminDashboard() {
                 {(currentChart.points || []).map((point, index) => {
                   const isHighlighted = highlightedIndex === index
                   const formattedAmount = `₦${Number(point.amount || 0).toLocaleString()}`
+                  const safeValue = Math.max(
+                    0,
+                    Math.min(100, Number(point.value || 0))
+                  )
 
                   return (
                     <button
@@ -363,7 +410,7 @@ function AdminDashboard() {
 
                       <motion.div
                         initial={prefersReducedMotion ? false : { height: 0 }}
-                        animate={{ height: `${point.value}%` }}
+                        animate={{ height: `${safeValue}%` }}
                         transition={
                           prefersReducedMotion
                             ? { duration: 0 }
@@ -461,7 +508,10 @@ function AdminDashboard() {
                   <button
                     key={tab}
                     type="button"
-                    onClick={() => setStatusFilter(tab)}
+                    onClick={() => {
+                      setStatusFilter(tab)
+                      setSelectedOrderId(null)
+                    }}
                     className={`min-h-[30px] rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors sm:px-3 ${
                       active
                         ? 'border-[#171512] bg-[#171512] text-[#E8D5B2]'
@@ -534,7 +584,9 @@ function AdminDashboard() {
                     <div className="flex items-center justify-between pt-0.5">
                       <span className="text-[10.5px] text-[#6E665B]">
                         {isExpanded
-                          ? `${order.product} (${order.amount}) · ${order.status}`
+                          ? `Net paid: ${order.netPaid || order.amount} · Refunded: ${
+                              order.refunded || '₦0.00'
+                            } · Woo: ${order.wooStatus || order.status}`
                           : 'Tap inspect for quick summary'}
                       </span>
                       <button
@@ -583,58 +635,103 @@ function AdminDashboard() {
                   {visibleOrders.map((order) => {
                     const isExpanded = selectedOrderId === order.id
                     return (
-                      <tr
-                        key={order.id}
-                        className={`border-b border-[#F2EDE4] transition-colors last:border-0 ${
-                          isExpanded ? 'bg-[#F8F4EC]' : 'hover:bg-[#FAF8F3]'
-                        }`}
-                      >
-                        <td className="px-5 py-4 text-[11.5px] font-semibold tabular-nums text-[#9A7A48]">
-                          {order.id}
-                        </td>
+                      <Fragment key={order.id}>
+                        <tr
+                          className={`border-b border-[#F2EDE4] transition-colors last:border-0 ${
+                            isExpanded ? 'bg-[#F8F4EC]' : 'hover:bg-[#FAF8F3]'
+                          }`}
+                        >
+                          <td className="px-5 py-4 text-[11.5px] font-semibold tabular-nums text-[#9A7A48]">
+                            {order.id}
+                          </td>
 
-                        <td className="px-5 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#DECAA7]/60 bg-[#F4EFE4] text-[10px] font-semibold text-[#8B6B3B]">
-                              {order.initials}
+                          <td className="px-5 py-4">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#DECAA7]/60 bg-[#F4EFE4] text-[10px] font-semibold text-[#8B6B3B]">
+                                {order.initials}
+                              </div>
+                              <span className="text-[12px] font-medium text-[#171512]">
+                                {order.customer}
+                              </span>
                             </div>
-                            <span className="text-[12px] font-medium text-[#171512]">
-                              {order.customer}
-                            </span>
-                          </div>
-                        </td>
+                          </td>
 
-                        <td className="px-5 py-4 text-[12px] text-[#5C5347]">
-                          {order.product}
-                        </td>
+                          <td className="px-5 py-4 text-[12px] text-[#5C5347]">
+                            {order.product}
+                          </td>
 
-                        <td className="px-5 py-4 text-[12px] font-semibold tabular-nums text-[#171512]">
-                          {order.amount}
-                        </td>
+                          <td className="px-5 py-4 text-[12px] font-semibold tabular-nums text-[#171512]">
+                            {order.amount}
+                          </td>
 
-                        <td className="px-5 py-4 text-[11px] text-[#8E8375]">
-                          {order.date}
-                        </td>
+                          <td className="px-5 py-4 text-[11px] text-[#8E8375]">
+                            {order.date}
+                          </td>
 
-                        <td className="px-5 py-4">
-                          <StatusBadge status={order.status} />
-                        </td>
+                          <td className="px-5 py-4">
+                            <StatusBadge status={order.status} />
+                          </td>
 
-                        <td className="px-5 py-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedOrderId((prev) =>
-                                prev === order.id ? null : order.id
-                              )
-                            }
-                            aria-label={`Inspect ${order.id}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-[#8E8375] transition-colors hover:bg-[#EFEAE0] hover:text-[#171512]"
-                          >
-                            <Eye size={15} />
-                          </button>
-                        </td>
-                      </tr>
+                          <td className="px-5 py-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedOrderId((prev) =>
+                                  prev === order.id ? null : order.id
+                                )
+                              }
+                              aria-label={`Inspect ${order.id}`}
+                              aria-expanded={isExpanded}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-[#8E8375] transition-colors hover:bg-[#EFEAE0] hover:text-[#171512]"
+                            >
+                              <Eye size={15} />
+                            </button>
+                          </td>
+                        </tr>
+
+                        {isExpanded && (
+                          <tr className="border-b border-[#EFEAE0] bg-[#F8F4EC]">
+                            <td colSpan={7} className="px-5 py-3.5">
+                              <div className="flex flex-wrap items-center justify-between gap-4 text-[11.5px] text-[#5C5347]">
+                                <div className="flex flex-wrap items-center gap-6">
+                                  <span>
+                                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E8375]">
+                                      Net Paid:{' '}
+                                    </span>
+                                    <strong className="tabular-nums text-[#171512]">
+                                      {order.netPaid || order.amount}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E8375]">
+                                      Refunded:{' '}
+                                    </span>
+                                    <strong className="tabular-nums text-[#171512]">
+                                      {order.refunded || '₦0.00'}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E8375]">
+                                      Woo Status:{' '}
+                                    </span>
+                                    <strong className="uppercase text-[#171512]">
+                                      {order.wooStatus || order.status}
+                                    </strong>
+                                  </span>
+                                </div>
+
+                                <Link
+                                  to="/admin/orders"
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9A7A48] hover:text-[#171512]"
+                                >
+                                  <span>Manage Order</span>
+                                  <ArrowUpRight size={13} />
+                                </Link>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     )
                   })}
                 </tbody>
