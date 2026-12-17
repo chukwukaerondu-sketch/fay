@@ -1,3 +1,4 @@
+
 import { useMemo, useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
@@ -18,6 +19,7 @@ import { useAdminAuth } from '../context/AdminAuthContext'
 
 const API_URL = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 
+const CATEGORY_TYPES = ['Product Type', 'Audience', 'Fragrance']
 const AUDIENCE_SLUGS = new Set(['for-her', 'for-him', 'unisex', 'kids', 'vip'])
 
 const toSlug = (value = '') =>
@@ -28,44 +30,72 @@ const toSlug = (value = '') =>
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
 
-const inferDisplayType = (rawType, slug, name) => {
-  const normalized = String(rawType || '').trim()
-  if (
-    normalized === 'Audience' ||
-    normalized === 'Fragrance' ||
-    normalized === 'Product Type'
-  ) {
-    return normalized
-  }
-  const s = toSlug(slug || name)
-  if (AUDIENCE_SLUGS.has(s)) {
-    return 'Audience'
-  }
-  return normalized || 'Product Type'
+const normalizeType = (value, slug) => {
+  const type = String(value || '').trim()
+
+  if (CATEGORY_TYPES.includes(type)) return type
+
+  if (AUDIENCE_SLUGS.has(slug)) return 'Audience'
+
+  return 'Product Type'
 }
 
-const normalizeCategory = (item, index, fallbackType = 'Product Type') => {
+const normalizeCategory = (item, index = 0, fallbackType = 'Product Type') => {
   const isString = typeof item === 'string'
   const name = isString ? item : item?.name || `Category ${index + 1}`
-  const slug = toSlug(isString ? item : item?.slug || name)
-  const type = inferDisplayType(
-    !isString ? item?.type : fallbackType,
-    slug,
-    name
+  const slug = toSlug(!isString && item?.slug ? item.slug : name)
+  const type = normalizeType(
+    !isString ? item?.type || fallbackType : fallbackType,
+    slug
   )
 
   return {
-    id: (!isString && item?.id) || `${type}-${slug || index}`,
-    name,
+    id: !isString && item?.id != null
+      ? item.id
+      : `${type}-${slug || index}`,
+    name: String(name),
     slug,
     type,
-    description: !isString && typeof item?.description === 'string'
-      ? item.description
-      : '',
-    active: isString ? true : Boolean(item?.active ?? true),
+    description:
+      !isString && typeof item?.description === 'string'
+        ? item.description
+        : '',
+    active: isString ? true : item?.active !== false,
     apiCount:
-      !isString && typeof item?.count === 'number' ? item.count : null,
+      !isString && Number.isFinite(Number(item?.count))
+        ? Number(item.count)
+        : null,
   }
+}
+
+const categoryKey = (category) =>
+  `${String(category.id)}::${category.type}`
+
+const parseResponse = async (response) => {
+  const text = await response.text()
+
+  let result = {}
+
+  try {
+    result = text ? JSON.parse(text) : {}
+  } catch {
+    result = { message: text || 'Invalid server response.' }
+  }
+
+  if (!response.ok || result?.success === false || result?.code && response.status >= 400) {
+    const error = new Error(
+      result?.message ||
+      result?.data?.message ||
+      result?.message?.message ||
+      `Request failed (${response.status}).`
+    )
+
+    error.status = response.status
+    error.data = result
+    throw error
+  }
+
+  return result
 }
 
 async function categoryApiRequest(endpoint, token, options = {}) {
@@ -79,30 +109,21 @@ async function categoryApiRequest(endpoint, token, options = {}) {
   const response = await fetch(`${API_URL}${endpoint}`, {
     ...options,
     headers,
+    cache: 'no-store',
   })
 
-  const result = await response.json().catch(() => ({}))
-
-  if (!response.ok || result?.success === false) {
-    const err = new Error(
-      result?.message ||
-        result?.data?.message ||
-        'The category request failed. Please try again.'
-    )
-    err.status = response.status
-    throw err
-  }
-
-  return result
+  return parseResponse(response)
 }
 
-function extractCategoryList(result) {
-  const data = result?.data ?? result
+const extractData = (result) => result?.data ?? result
+
+const extractCategoryList = (result) => {
+  const data = extractData(result)
   return Array.isArray(data?.categories) ? data.categories : []
 }
 
-function extractProducts(result) {
-  const data = result?.data ?? result
+const extractProducts = (result) => {
+  const data = extractData(result)
   return Array.isArray(data?.products) ? data.products : []
 }
 
@@ -116,19 +137,26 @@ const emptyForm = {
 function AdminCategories() {
   const prefersReducedMotion = useReducedMotion()
   const { admin, token, logout } = useAdminAuth()
+
   const authToken = token || admin?.token || ''
 
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
+
   const [loadingCategories, setLoadingCategories] = useState(true)
+  const [loadingProducts, setLoadingProducts] = useState(false)
   const [savingCategory, setSavingCategory] = useState(false)
+
   const [loadingError, setLoadingError] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('All')
+
   const [modalOpen, setModalOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState(null)
   const [deleteTarget, setDeleteTarget] = useState(null)
+
   const [form, setForm] = useState(emptyForm)
+
   const [isAddHovered, setIsAddHovered] = useState(false)
   const [isSaveHovered, setIsSaveHovered] = useState(false)
 
@@ -137,18 +165,37 @@ function AdminCategories() {
       if (error?.status === 401 && typeof logout === 'function') {
         await logout()
       }
-      const message = error?.message || 'Unable to complete category request.'
-      if (showToast) {
-        toast.error(message)
-      }
+
+      const message =
+        error?.status === 403
+          ? 'You do not have permission to perform this action.'
+          : error?.status === 401
+            ? 'Your admin session has expired. Please sign in again.'
+            : error?.message || 'Unable to complete category request.'
+
+      if (showToast) toast.error(message)
+
       return message
     },
     [logout]
   )
 
+  const refreshCategories = useCallback(async () => {
+    const result = await categoryApiRequest('/categories', authToken)
+
+    const normalized = extractCategoryList(result).map((item, index) =>
+      normalizeCategory(item, index, item?.type || 'Product Type')
+    )
+
+    setCategories(normalized)
+
+    return normalized
+  }, [authToken])
+
   useEffect(() => {
     if (!authToken) {
       setLoadingCategories(false)
+      setLoadingError('Your admin session is missing. Please sign in again.')
       return
     }
 
@@ -156,33 +203,46 @@ function AdminCategories() {
 
     const loadData = async () => {
       setLoadingCategories(true)
+      setLoadingProducts(true)
       setLoadingError('')
 
       try {
-        const [categoryResult, productResult] = await Promise.all([
-          categoryApiRequest('/categories', authToken),
-          categoryApiRequest('/products?include_drafts=1', authToken).catch(
-            () => ({ data: { products: [] } })
-          ),
-        ])
+        const categoryResult = await categoryApiRequest('/categories', authToken)
 
         if (cancelled) return
 
-        const rawCategories = extractCategoryList(categoryResult)
         setCategories(
-          rawCategories.map((item, index) =>
+          extractCategoryList(categoryResult).map((item, index) =>
             normalizeCategory(item, index, item?.type || 'Product Type')
           )
         )
-        setProducts(extractProducts(productResult))
+
+        try {
+          const productResult = await categoryApiRequest(
+            '/products?include_drafts=1',
+            authToken
+          )
+
+          if (!cancelled) {
+            setProducts(extractProducts(productResult))
+          }
+        } catch (error) {
+          if (!cancelled) {
+            setProducts([])
+            toast.error(
+              `Product counts could not be loaded: ${error.message}`
+            )
+          }
+        }
       } catch (error) {
         if (!cancelled) {
-          const msg = await handleApiError(error, true)
-          setLoadingError(msg)
+          const message = await handleApiError(error)
+          setLoadingError(message)
         }
       } finally {
         if (!cancelled) {
           setLoadingCategories(false)
+          setLoadingProducts(false)
         }
       }
     }
@@ -197,64 +257,56 @@ function AdminCategories() {
   useEffect(() => {
     if (!modalOpen && !deleteTarget) return
 
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && !savingCategory) {
-        setModalOpen(false)
-        setEditingCategory(null)
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !savingCategory) {
+        closeModal()
         setDeleteTarget(null)
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
+
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [modalOpen, deleteTarget, savingCategory])
 
   const getProductCount = useCallback(
     (category) => {
-      // Fragrance categories are scent families, which products store in
-      // their own field rather than as WordPress categories.
       if (category.type === 'Fragrance') {
-        const family = String(category.name || '').trim().toLowerCase()
-        return Array.isArray(products)
-          ? products.filter(
-              (product) =>
-                String(product?.scentFamily || '').trim().toLowerCase() ===
-                family
-            ).length
-          : 0
+        const family = String(category.name).trim().toLowerCase()
+
+        return products.filter((product) =>
+          String(product?.scentFamily || product?.scent_family || '')
+            .trim()
+            .toLowerCase() === family
+        ).length
       }
 
       if (typeof category.apiCount === 'number') {
         return category.apiCount
       }
 
-      if (Array.isArray(products) && products.length > 0) {
-        const targetSlug = toSlug(category.slug || category.name)
-        const targetName = String(category.name || '').toLowerCase()
+      const targetSlug = toSlug(category.slug || category.name)
 
-        return products.filter((product) => {
-          const productCats = Array.isArray(product?.categories)
-            ? product.categories.map((c) =>
-                toSlug(typeof c === 'string' ? c : c?.slug || c?.name || '')
+      return products.filter((product) => {
+        const productCats = Array.isArray(product?.categories)
+          ? product.categories.map((item) =>
+              toSlug(
+                typeof item === 'string'
+                  ? item
+                  : item?.slug || item?.name || ''
               )
-            : []
+            )
+          : []
 
-          const catSlug = toSlug(
-            product?.category || product?.category_slug || ''
-          )
-          const scentVal = String(
-            product?.scentFamily || product?.scent_family || ''
-          ).toLowerCase()
+        const categorySlug = toSlug(
+          product?.category_slug || product?.category || ''
+        )
 
-          return (
-            catSlug === targetSlug ||
-            productCats.includes(targetSlug) ||
-            scentVal === targetName
-          )
-        }).length
-      }
-
-      return 0
+        return (
+          categorySlug === targetSlug ||
+          productCats.includes(targetSlug)
+        )
+      }).length
     },
     [products]
   )
@@ -265,8 +317,7 @@ function AdminCategories() {
   )
 
   const audienceCount = useMemo(
-    () =>
-      categories.filter((item) => item.type === 'Audience').length,
+    () => categories.filter((item) => item.type === 'Audience').length,
     [categories]
   )
 
@@ -276,18 +327,19 @@ function AdminCategories() {
   )
 
   const filteredCategories = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const query = search.trim().toLowerCase()
 
     return categories.filter((category) => {
       const matchesSearch =
-        !q ||
-        category.name.toLowerCase().includes(q) ||
-        category.slug.toLowerCase().includes(q) ||
-        category.description.toLowerCase().includes(q)
+        !query ||
+        category.name.toLowerCase().includes(query) ||
+        category.slug.toLowerCase().includes(query) ||
+        category.description.toLowerCase().includes(query)
 
-      if (!matchesSearch) return false
-      if (filter === 'All') return true
-      return category.type === filter
+      return (
+        matchesSearch &&
+        (filter === 'All' || category.type === filter)
+      )
     })
   }, [categories, search, filter])
 
@@ -299,33 +351,53 @@ function AdminCategories() {
 
   const openEditModal = (category) => {
     setEditingCategory(category)
+
     setForm({
       name: category.name,
       type: category.type,
       description: category.description,
       active: category.active,
     })
+
     setModalOpen(true)
   }
 
   const closeModal = () => {
+    if (savingCategory) return
+
     setModalOpen(false)
     setEditingCategory(null)
     setForm({ ...emptyForm })
   }
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
+  const handleSubmit = async (event) => {
+    event.preventDefault()
 
     const name = form.name.trim()
-    if (!name) return
+
+    if (!name) {
+      toast.error('Please enter a category name.')
+      return
+    }
+
+    if (!CATEGORY_TYPES.includes(form.type)) {
+      toast.error('Please select a valid category type.')
+      return
+    }
 
     const slug = toSlug(name)
+
+    if (!slug) {
+      toast.error('Please enter a valid category name.')
+      return
+    }
+
     const duplicate = categories.some(
       (category) =>
         category.slug === slug &&
         category.type === form.type &&
-        String(category.id) !== String(editingCategory?.id)
+        categoryKey(category) !==
+          (editingCategory ? categoryKey(editingCategory) : '')
     )
 
     if (duplicate) {
@@ -339,6 +411,7 @@ function AdminCategories() {
     }
 
     setSavingCategory(true)
+
     try {
       const payload = {
         name,
@@ -347,6 +420,7 @@ function AdminCategories() {
         description: form.description.trim(),
         active: Boolean(form.active),
       }
+
       const endpoint = editingCategory
         ? `/categories/${encodeURIComponent(editingCategory.id)}`
         : '/categories'
@@ -356,115 +430,122 @@ function AdminCategories() {
         body: JSON.stringify(payload),
       })
 
-      const data = result?.data ?? result
-      const saved = data?.category
+      const saved = extractData(result)?.category
 
-      if (editingCategory) {
-        setCategories((current) =>
-          current.map((category) =>
-            String(category.id) === String(editingCategory.id)
-              ? normalizeCategory(
-                  saved || { ...category, ...payload },
-                  0,
-                  form.type
-                )
-              : category
+      if (saved) {
+        const normalized = normalizeCategory(saved, 0, form.type)
+
+        setCategories((current) => {
+          if (!editingCategory) {
+            return [
+              ...current.filter(
+                (item) => categoryKey(item) !== categoryKey(normalized)
+              ),
+              normalized,
+            ]
+          }
+
+          return current.map((item) =>
+            categoryKey(item) === categoryKey(editingCategory)
+              ? normalized
+              : item
           )
-        )
-        toast.success(`Updated "${name}".`)
-      } else if (saved) {
-        setCategories((current) => [
-          normalizeCategory(saved, 0, form.type),
-          ...current,
-        ])
-        toast.success(`Created "${name}".`)
+        })
       } else {
-        const refreshed = await categoryApiRequest('/categories', authToken)
-        setCategories(
-          extractCategoryList(refreshed).map((item, index) =>
-            normalizeCategory(item, index, item?.type || 'Product Type')
-          )
-        )
-        toast.success(`Created "${name}".`)
+        await refreshCategories()
       }
 
-      closeModal()
+      toast.success(
+        editingCategory
+          ? `Updated "${name}".`
+          : `Created "${name}".`
+      )
+
+      setModalOpen(false)
+      setEditingCategory(null)
+      setForm({ ...emptyForm })
     } catch (error) {
-      await handleApiError(error, true)
+      await handleApiError(error)
     } finally {
       setSavingCategory(false)
     }
   }
 
   const handleDelete = async () => {
-    if (!deleteTarget || !authToken) return
+    if (!deleteTarget || !authToken || savingCategory) return
 
     const target = deleteTarget
+
     setSavingCategory(true)
 
     try {
       await categoryApiRequest(
-        `/categories/${encodeURIComponent(target.id)}?type=${encodeURIComponent(
-          target.type
-        )}`,
+        `/categories/${encodeURIComponent(target.id)}?type=${encodeURIComponent(target.type)}`,
         authToken,
         { method: 'DELETE' }
       )
 
       setCategories((current) =>
-        current.filter((category) => String(category.id) !== String(target.id))
+        current.filter(
+          (category) => categoryKey(category) !== categoryKey(target)
+        )
       )
+
       setDeleteTarget(null)
+
       toast.success(`Deleted "${target.name}".`)
     } catch (error) {
-      await handleApiError(error, true)
+      await handleApiError(error)
     } finally {
       setSavingCategory(false)
     }
   }
 
-  const toggleStatus = async (id) => {
+  const toggleStatus = async (category) => {
     if (!authToken || savingCategory) return
 
-    const target = categories.find(
-      (category) => String(category.id) === String(id)
-    )
-    if (!target) return
+    const nextActive = !category.active
 
-    const nextActive = !target.active
     setSavingCategory(true)
 
     try {
       const result = await categoryApiRequest(
-        `/categories/${encodeURIComponent(target.id)}`,
+        `/categories/${encodeURIComponent(category.id)}`,
         authToken,
         {
           method: 'PATCH',
           body: JSON.stringify({
-            name: target.name,
-            type: target.type,
-            description: target.description,
+            name: category.name,
+            type: category.type,
+            description: category.description,
             active: nextActive,
           }),
         }
       )
 
-      const data = result?.data ?? result
-      const saved = data?.category
+      const saved = extractData(result)?.category
 
       setCategories((current) =>
-        current.map((category) =>
-          String(category.id) === String(id)
-            ? { ...category, ...(saved || {}), active: nextActive }
-            : category
-        )
+        current.map((item) => {
+          if (categoryKey(item) !== categoryKey(category)) return item
+
+          return normalizeCategory(
+            {
+              ...item,
+              ...(saved || {}),
+              active: nextActive,
+            },
+            0,
+            category.type
+          )
+        })
       )
 
       toast.success(
-        `${target.name} is now ${nextActive ? 'active' : 'inactive'}.`
+        `${category.name} is now ${nextActive ? 'active' : 'inactive'}.`
       )
     } catch (error) {
-      await handleApiError(error, true)
+      await handleApiError(error)
     } finally {
       setSavingCategory(false)
     }
@@ -503,10 +584,51 @@ function AdminCategories() {
     },
   ]
 
-  const filterTabs = ['All', 'Product Type', 'Audience', 'Fragrance']
+  const filterTabs = ['All', ...CATEGORY_TYPES]
+
+  const renderCategoryActions = (category) => (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        disabled={savingCategory}
+        onClick={() => openEditModal(category)}
+        aria-label={`Edit ${category.name}`}
+        className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[#E2DACB] bg-[#F8F6F1] text-[#5C5347] transition-colors hover:border-[#B18B50] hover:text-[#171512] disabled:opacity-50"
+      >
+        <Pencil size={14} />
+      </button>
+
+      <button
+        type="button"
+        disabled={savingCategory}
+        onClick={() => setDeleteTarget(category)}
+        aria-label={`Delete ${category.name}`}
+        className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[#E2DACB] bg-[#F8F6F1] text-[#6E665B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+      >
+        <Trash2 size={14} />
+      </button>
+    </div>
+  )
+
+  const renderStatusButton = (category) => (
+    <button
+      type="button"
+      disabled={savingCategory}
+      onClick={() => toggleStatus(category)}
+      aria-label={`${category.active ? 'Deactivate' : 'Activate'} ${category.name}`}
+      className={`rounded-full border px-2.5 py-1 text-[10px] font-medium transition-opacity hover:opacity-85 disabled:opacity-50 ${
+        category.active
+          ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800'
+          : 'border-[#E2DACB] bg-[#F8F6F1] text-[#8E8375]'
+      }`}
+    >
+      {category.active ? 'Active' : 'Inactive'}
+    </button>
+  )
 
   return (
     <div className="space-y-6 overflow-x-clip bg-[#F8F6F1] p-3.5 pb-14 font-sans text-[#171512] antialiased sm:space-y-7 sm:p-6 lg:p-8">
+
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 border-b border-[#E6DFD1] pb-5 sm:flex-row sm:items-end sm:pb-6">
         <div className="min-w-0">
@@ -539,18 +661,12 @@ function AdminCategories() {
           }}
           className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-sm px-5 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-colors duration-200 sm:min-h-[42px] sm:w-auto"
         >
-          <Plus
-            size={15}
-            strokeWidth={2}
-            style={{ color: isAddHovered ? '#171512' : '#E8D5B2' }}
-          />
-          <span style={{ color: isAddHovered ? '#171512' : '#E8D5B2' }}>
-            Add Category
-          </span>
+          <Plus size={15} />
+          Add Category
         </button>
       </div>
 
-      {/* Interactive Statistics */}
+      {/* Statistics */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
         {statCards.map((stat, index) => {
           const Icon = stat.icon
@@ -574,6 +690,7 @@ function AdminCategories() {
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm border border-[#E6DEC9] bg-[#F4EFE4] text-[#9A7A48]">
                   <Icon size={16} strokeWidth={1.7} />
                 </div>
+
                 <span className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#8E8375]">
                   {stat.note}
                 </span>
@@ -582,6 +699,7 @@ function AdminCategories() {
               <p className="mt-3.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7A7165]">
                 {stat.label}
               </p>
+
               <p className="mt-1 font-serif text-2xl font-normal tabular-nums text-[#171512]">
                 {stat.value}
               </p>
@@ -590,7 +708,7 @@ function AdminCategories() {
         })}
       </div>
 
-      {/* Taxonomy Guidance Note */}
+      {/* Guidance */}
       <div className="flex items-start gap-3.5 rounded-sm border border-[#E6DFD1] bg-[#FCFBF8] p-4 sm:p-5">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm border border-[#E6DEC9] bg-[#F4EFE4] text-[#9A7A48]">
           <Package size={16} strokeWidth={1.75} />
@@ -600,30 +718,42 @@ function AdminCategories() {
           <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#171512]">
             Organising Your Fragrances
           </h3>
+
           <p className="mt-1 text-[12px] leading-relaxed text-[#6E665B]">
             Product types group bottles by format and shopper segment in your storefront catalogue, while audience and fragrance family filters help narrow collections quickly.
           </p>
         </div>
       </div>
 
-      {/* Main Categories Card */}
+      {/* Categories */}
       <div className="min-w-0 rounded-sm border border-[#E6DFD1] bg-[#FCFBF8]">
+
         {loadingCategories && (
           <div className="border-b border-[#EAE4DA] px-5 py-4 text-[11px] text-[#8E8375]">
             Loading categories from your store...
           </div>
         )}
+
         {!loadingCategories && loadingError && (
-          <div className="border-b border-red-100 bg-red-50 px-5 py-4 text-[11px] text-red-700">
-            {loadingError}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-red-100 bg-red-50 px-5 py-4 text-[11px] text-red-700">
+            <span>{loadingError}</span>
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="font-semibold underline"
+            >
+              Retry
+            </button>
           </div>
         )}
 
-        {/* Toolbar: Tabs + Search */}
+        {/* Toolbar */}
         <div className="flex flex-col gap-3.5 border-b border-[#EAE4DA] p-4 sm:gap-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {filterTabs.map((item) => {
               const active = filter === item
+
               return (
                 <button
                   key={item}
@@ -647,11 +777,12 @@ function AdminCategories() {
                 size={14}
                 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#8E8375]"
               />
+
               <input
                 id="category-search"
                 name="categorySearch"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search categories..."
                 aria-label="Search categories"
                 className="h-11 w-full rounded-sm border border-[#E2DACB] bg-[#F8F6F1] pl-9 pr-3 text-base text-[#171512] placeholder-[#9C907E] outline-none transition-colors focus:border-[#B18B50] focus:bg-[#FFFEFC] sm:h-10 sm:w-60 sm:text-[11.5px]"
@@ -668,19 +799,20 @@ function AdminCategories() {
                 className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6E665B] transition-colors hover:border-[#B18B50] hover:text-[#171512] sm:h-10"
               >
                 <RotateCcw size={12} />
-                <span>Reset</span>
+                Reset
               </button>
             )}
           </div>
         </div>
 
-        {/* Mobile Stacked Card View (< md) */}
+        {/* Mobile */}
         <div className="divide-y divide-[#EAE4DA] md:hidden">
           {filteredCategories.length > 0 ? (
             filteredCategories.map((category) => {
               const count = getProductCount(category)
+
               return (
-                <div key={category.id} className="space-y-3 p-4">
+                <div key={categoryKey(category)} className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm border border-[#E6DEC9] bg-[#F4EFE4] text-[#9A7A48]">
@@ -692,63 +824,31 @@ function AdminCategories() {
                       </div>
 
                       <div className="min-w-0">
-                        <p className="truncate font-serif text-[16px] font-normal text-[#171512]">
+                        <p className="truncate font-serif text-[16px] text-[#171512]">
                           {category.name}
                         </p>
+
                         <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#6E665B]">
                           {category.description || `Slug: ${category.slug}`}
                         </p>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => toggleStatus(category.id)}
-                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[9.5px] font-medium ${
-                        category.active
-                          ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800'
-                          : 'border-[#E2DACB] bg-[#F8F6F1] text-[#8E8375]'
-                      }`}
-                    >
-                      {category.active ? 'Active' : 'Inactive'}
-                    </button>
+                    {renderStatusButton(category)}
                   </div>
 
                   <div className="flex items-center justify-between border-t border-[#F2EDE4] pt-2.5">
                     <div className="flex items-center gap-2 text-[11px] text-[#5C5347]">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[9.5px] font-medium ${
-                          category.type === 'Audience'
-                            ? 'bg-[#EEF2F7] text-[#5B6D82]'
-                            : 'bg-[#F5F0E7] text-[#8B6B3B]'
-                        }`}
-                      >
+                      <span className="rounded-full bg-[#F5F0E7] px-2.5 py-0.5 text-[9.5px] font-medium text-[#8B6B3B]">
                         {category.type}
                       </span>
+
                       <span className="tabular-nums">
-                        {count} {count === 1 ? 'scent' : 'scents'}
+                        {loadingProducts ? '...' : count} {count === 1 ? 'scent' : 'scents'}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(category)}
-                        aria-label={`Edit ${category.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[#E2DACB] bg-[#F8F6F1] text-[#5C5347] transition-colors hover:border-[#B18B50] hover:text-[#171512]"
-                      >
-                        <Pencil size={14} />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(category)}
-                        aria-label={`Delete ${category.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[#E2DACB] bg-[#F8F6F1] text-[#6E665B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    {renderCategoryActions(category)}
                   </div>
                 </div>
               )
@@ -756,9 +856,11 @@ function AdminCategories() {
           ) : (
             <div className="px-4 py-14 text-center">
               <Search className="mx-auto text-[#C8B99F]" size={24} />
+
               <p className="mt-3 font-serif text-lg text-[#171512]">
                 No categories found
               </p>
+
               <p className="mt-1 text-[11.5px] text-[#6E665B]">
                 Try clearing a search filter or create a new category.
               </p>
@@ -766,7 +868,7 @@ function AdminCategories() {
           )}
         </div>
 
-        {/* Desktop Table (md and up) */}
+        {/* Desktop */}
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[700px] text-left">
             <thead>
@@ -783,7 +885,7 @@ function AdminCategories() {
               {filteredCategories.length > 0 ? (
                 filteredCategories.map((category) => (
                   <tr
-                    key={category.id}
+                    key={categoryKey(category)}
                     className="transition-colors hover:bg-[#FAF8F3]"
                   >
                     <td className="px-6 py-4">
@@ -797,9 +899,10 @@ function AdminCategories() {
                         </div>
 
                         <div className="min-w-0">
-                          <p className="font-serif text-[15px] font-normal text-[#171512]">
+                          <p className="font-serif text-[15px] text-[#171512]">
                             {category.name}
                           </p>
+
                           <p className="mt-0.5 text-[11px] text-[#6E665B]">
                             {category.description || `Slug: ${category.slug}`}
                           </p>
@@ -808,54 +911,22 @@ function AdminCategories() {
                     </td>
 
                     <td className="px-6 py-4">
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-medium ${
-                          category.type === 'Audience'
-                            ? 'bg-[#EEF2F7] text-[#5B6D82]'
-                            : 'bg-[#F5F0E7] text-[#8B6B3B]'
-                        }`}
-                      >
+                      <span className="inline-flex rounded-full bg-[#F5F0E7] px-2.5 py-1 text-[10px] font-medium text-[#8B6B3B]">
                         {category.type}
                       </span>
                     </td>
 
                     <td className="px-6 py-4 text-[12px] font-semibold tabular-nums text-[#171512]">
-                      {getProductCount(category)}
+                      {loadingProducts ? '...' : getProductCount(category)}
                     </td>
 
                     <td className="px-6 py-4">
-                      <button
-                        type="button"
-                        onClick={() => toggleStatus(category.id)}
-                        className={`inline-flex rounded-full border px-2.5 py-1 text-[10px] font-medium transition-opacity hover:opacity-85 ${
-                          category.active
-                            ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800'
-                            : 'border-[#E2DACB] bg-[#F8F6F1] text-[#8E8375]'
-                        }`}
-                      >
-                        {category.active ? 'Active' : 'Inactive'}
-                      </button>
+                      {renderStatusButton(category)}
                     </td>
 
                     <td className="px-6 py-4">
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(category)}
-                          className="rounded-sm border border-[#E6DFD1] bg-[#F8F6F1] p-2 text-[#5C5347] transition-colors hover:border-[#B18B50] hover:text-[#171512]"
-                          aria-label={`Edit ${category.name}`}
-                        >
-                          <Pencil size={14} />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(category)}
-                          className="rounded-sm border border-[#E6DFD1] bg-[#F8F6F1] p-2 text-[#6E665B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                          aria-label={`Delete ${category.name}`}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                      <div className="flex justify-end">
+                        {renderCategoryActions(category)}
                       </div>
                     </td>
                   </tr>
@@ -864,9 +935,11 @@ function AdminCategories() {
                 <tr>
                   <td colSpan="5" className="px-6 py-16 text-center">
                     <Search className="mx-auto text-[#C8B99F]" size={24} />
+
                     <p className="mt-3 font-serif text-lg text-[#171512]">
                       No categories found
                     </p>
+
                     <p className="mt-1 text-[11.5px] text-[#6E665B]">
                       Try clearing a search filter or create a new category.
                     </p>
@@ -887,8 +960,16 @@ function AdminCategories() {
       {/* Create / Edit Modal */}
       <AnimatePresence>
         {modalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+          <div
+            className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) closeModal()
+            }}
+          >
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="category-modal-title"
               initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: 16 }}
@@ -900,7 +981,11 @@ function AdminCategories() {
                   <p className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#9A7A48]">
                     Taxonomy Editor
                   </p>
-                  <h2 className="mt-0.5 font-serif text-xl font-normal text-[#171512]">
+
+                  <h2
+                    id="category-modal-title"
+                    className="mt-0.5 font-serif text-xl text-[#171512]"
+                  >
                     {editingCategory ? 'Edit Category' : 'Create Category'}
                   </h2>
                 </div>
@@ -908,69 +993,78 @@ function AdminCategories() {
                 <button
                   type="button"
                   onClick={closeModal}
+                  disabled={savingCategory}
                   aria-label="Close modal"
-                  className="flex h-10 w-10 items-center justify-center rounded-sm text-[#6E665B] transition-colors hover:bg-[#F3EFE6] hover:text-[#171512] sm:h-9 sm:w-9"
+                  className="flex h-10 w-10 items-center justify-center rounded-sm text-[#6E665B] transition-colors hover:bg-[#F3EFE6] hover:text-[#171512] disabled:opacity-50 sm:h-9 sm:w-9"
                 >
                   <X size={18} />
                 </button>
               </div>
 
-              <form
-                onSubmit={handleSubmit}
-                className="space-y-4 p-4 sm:space-y-5 sm:p-6"
-              >
+              <form onSubmit={handleSubmit} className="space-y-4 p-4 sm:space-y-5 sm:p-6">
                 <div>
-                  <label
-                    htmlFor="cat-name"
-                    className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347]"
-                  >
+                  <label htmlFor="cat-name" className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347]">
                     Category Name
                   </label>
+
                   <input
                     id="cat-name"
                     name="categoryName"
                     required
+                    maxLength={100}
                     value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        name: event.target.value,
+                      }))
+                    }
                     placeholder="e.g. Woody or VIP Clients"
                     className="h-11 w-full rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-3.5 text-base text-[#171512] outline-none transition-colors focus:border-[#B18B50] focus:bg-[#FFFEFC] sm:text-[12.5px]"
                   />
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="cat-type"
-                    className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347]"
-                  >
+                  <label htmlFor="cat-type" className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347]">
                     Category Type
                   </label>
+
                   <select
                     id="cat-type"
                     name="categoryType"
                     value={form.type}
-                    onChange={(e) => setForm({ ...form, type: e.target.value })}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        type: event.target.value,
+                      }))
+                    }
                     className="h-11 w-full rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-3.5 text-base text-[#171512] outline-none transition-colors focus:border-[#B18B50] focus:bg-[#FFFEFC] sm:text-[12.5px]"
                   >
-                    <option value="Product Type">Product Type</option>
-                    <option value="Audience">Audience</option>
-                    <option value="Fragrance">Fragrance</option>
+                    {CATEGORY_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="cat-desc"
-                    className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347]"
-                  >
+                  <label htmlFor="cat-desc" className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347]">
                     Description
                   </label>
+
                   <textarea
                     id="cat-desc"
                     name="categoryDescription"
                     rows={3}
+                    maxLength={500}
                     value={form.description}
-                    onChange={(e) =>
-                      setForm({ ...form, description: e.target.value })
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        description: event.target.value,
+                      }))
                     }
                     placeholder="Describe how shoppers use this collection..."
                     className="w-full resize-none rounded-sm border border-[#E2DACB] bg-[#F8F6F1] p-3.5 text-base text-[#171512] outline-none transition-colors focus:border-[#B18B50] focus:bg-[#FFFEFC] sm:text-[12.5px]"
@@ -985,9 +1079,9 @@ function AdminCategories() {
                     <p className="text-[12px] font-semibold text-[#171512]">
                       Active category
                     </p>
+
                     <p className="mt-0.5 text-[11px] text-[#6E665B]">
-                      Make this category available across filters and catalogue
-                      forms.
+                      Make this category available across filters and catalogue forms.
                     </p>
                   </div>
 
@@ -996,8 +1090,11 @@ function AdminCategories() {
                     name="categoryActive"
                     type="checkbox"
                     checked={form.active}
-                    onChange={(e) =>
-                      setForm({ ...form, active: e.target.checked })
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        active: event.target.checked,
+                      }))
                     }
                     className="h-4 w-4 shrink-0 accent-[#9A7A48]"
                   />
@@ -1026,17 +1123,13 @@ function AdminCategories() {
                     }}
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[40px]"
                   >
-                    <Check
-                      size={15}
-                      style={{ color: isSaveHovered ? '#171512' : '#E8D5B2' }}
-                    />
-                    <span style={{ color: isSaveHovered ? '#171512' : '#E8D5B2' }}>
-                      {savingCategory
-                        ? 'Saving...'
-                        : editingCategory
+                    <Check size={15} />
+
+                    {savingCategory
+                      ? 'Saving...'
+                      : editingCategory
                         ? 'Save Changes'
                         : 'Create Category'}
-                    </span>
                   </button>
                 </div>
               </form>
@@ -1045,11 +1138,22 @@ function AdminCategories() {
         )}
       </AnimatePresence>
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Confirmation */}
       <AnimatePresence>
         {deleteTarget && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[1px]">
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[1px]"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !savingCategory) {
+                setDeleteTarget(null)
+              }
+            }}
+          >
             <motion.div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="delete-category-title"
+              aria-describedby="delete-category-description"
               initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.96 }}
@@ -1060,11 +1164,11 @@ function AdminCategories() {
                 <Trash2 size={18} />
               </div>
 
-              <h3 className="mt-4 font-serif text-xl font-normal text-[#171512]">
+              <h3 id="delete-category-title" className="mt-4 font-serif text-xl">
                 Delete category?
               </h3>
 
-              <p className="mt-2 text-[12px] leading-relaxed text-[#6E665B]">
+              <p id="delete-category-description" className="mt-2 text-[12px] leading-relaxed text-[#6E665B]">
                 Remove{' '}
                 <strong className="font-semibold text-[#171512]">
                   {deleteTarget.name}
@@ -1077,7 +1181,7 @@ function AdminCategories() {
                   type="button"
                   disabled={savingCategory}
                   onClick={() => setDeleteTarget(null)}
-                  className="inline-flex min-h-[42px] flex-1 items-center justify-center rounded-sm border border-[#DDD4C6] bg-[#F8F6F1] px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347] transition-colors hover:border-[#B18B50] hover:text-[#171512] disabled:opacity-60"
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center rounded-sm border border-[#DDD4C6] bg-[#F8F6F1] px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#5C5347] transition-colors hover:border-[#B18B50] disabled:opacity-60"
                 >
                   Cancel
                 </button>
