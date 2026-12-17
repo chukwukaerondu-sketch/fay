@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback, Fragment } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
@@ -31,6 +31,47 @@ const STAT_ICONS = {
 }
 
 const PERIODS = ['Week', 'Month', 'Year']
+
+const emptyDashboard = (period) => ({
+  stats: [],
+  chart: {
+    period,
+    headline: '₦0',
+    note: `Paid revenue for the current ${period}`,
+    maxLabel: '₦0',
+    points: [],
+  },
+  totalOrdersCount: 0,
+  orderBreakdown: [],
+  recentOrders: [],
+  topProducts: [],
+})
+
+const asList = (value) => (Array.isArray(value) ? value : [])
+
+// Fill in anything the API leaves out so the page never crashes on render.
+const normalizeDashboard = (data, period) => {
+  const empty = emptyDashboard(period)
+  return {
+    stats: asList(data.stats),
+    chart: {
+      ...empty.chart,
+      ...data.chart,
+      points: asList(data.chart?.points),
+    },
+    totalOrdersCount: Number(data.totalOrdersCount) || 0,
+    orderBreakdown: asList(data.orderBreakdown),
+    recentOrders: asList(data.recentOrders),
+    topProducts: asList(data.topProducts),
+  }
+}
+
+// Stops spreadsheet apps from running customer-supplied text as a formula.
+const toCsvCell = (value) => {
+  const text = String(value ?? '')
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+  return `"${safe.replaceAll('"', '""')}"`
+}
 
 function StatusBadge({ status }) {
   const styles = {
@@ -66,20 +107,9 @@ function AdminDashboard() {
   const { token, logout } = useAdminAuth()
 
   const [period, setPeriod] = useState('Week')
-  const [dashboardData, setDashboardData] = useState({
-    stats: [],
-    chart: {
-      period: 'Week',
-      headline: '₦0',
-      note: 'Paid revenue for the current Week',
-      maxLabel: '₦0',
-      points: [],
-    },
-    totalOrdersCount: 0,
-    orderBreakdown: [],
-    recentOrders: [],
-    topProducts: [],
-  })
+  const [dashboardData, setDashboardData] = useState(() =>
+    emptyDashboard('Week')
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -89,8 +119,12 @@ function AdminDashboard() {
   const [selectedOrderId, setSelectedOrderId] = useState(null)
   const [isAddHovered, setIsAddHovered] = useState(false)
 
+  // Only the latest request may update the page.
+  const latestRequest = useRef(0)
+
   const loadDashboard = useCallback(
     async (selectedPeriod) => {
+      const requestId = ++latestRequest.current
       setLoading(true)
       setError('')
 
@@ -113,6 +147,8 @@ function AdminDashboard() {
 
         const json = await res.json().catch(() => null)
 
+        if (requestId !== latestRequest.current) return
+
         if (res.status === 401) {
           if (typeof logout === 'function') {
             await logout()
@@ -128,11 +164,16 @@ function AdminDashboard() {
           )
         }
 
-        setDashboardData(json.data)
+        setDashboardData(normalizeDashboard(json.data, selectedPeriod))
       } catch (err) {
+        if (requestId !== latestRequest.current) return
+        // Don't show the previous period's figures under the new label.
+        setDashboardData(emptyDashboard(selectedPeriod))
         setError(err?.message || 'Failed to load dashboard data.')
       } finally {
-        setLoading(false)
+        if (requestId === latestRequest.current) {
+          setLoading(false)
+        }
       }
     },
     [token, logout]
@@ -144,6 +185,19 @@ function AdminDashboard() {
 
   const currentChart = dashboardData.chart
   const highlightedIndex = hoveredBar ?? activeBar
+
+  // Point values are percentages of the chart's top, so work the top back out.
+  const peak = currentChart.points.reduce(
+    (best, p) => (Number(p.value) > Number(best?.value || 0) ? p : best),
+    null
+  )
+  const chartTop = peak
+    ? (Number(peak.amount || 0) * 100) / Number(peak.value)
+    : 0
+  const axisLabel = (fraction) =>
+    chartTop
+      ? `₦${Math.round(chartTop * fraction).toLocaleString()}`
+      : ''
 
   const visibleOrders = useMemo(() => {
     const orders = Array.isArray(dashboardData.recentOrders)
@@ -179,11 +233,11 @@ function AdminDashboard() {
 
     const csv = rows
       .map((r) =>
-        r.map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(',')
+        r.map(toCsvCell).join(',')
       )
       .join('\n')
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -225,7 +279,8 @@ function AdminDashboard() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-sm border border-[#DDD4C6] bg-[#FCFBF8] px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#4B4339] transition-colors hover:border-[#B18B50] hover:text-[#171512] sm:min-h-[40px] sm:w-auto"
+            disabled={loading || visibleOrders.length === 0}
+            className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-sm border border-[#DDD4C6] bg-[#FCFBF8] px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#4B4339] transition-colors hover:border-[#B18B50] hover:text-[#171512] sm:min-h-[40px] sm:w-auto"
           >
             <Download size={13} strokeWidth={1.8} />
             <span>Export</span>
@@ -323,8 +378,7 @@ function AdminDashboard() {
               <h3 className="mt-1 font-serif text-[23px] font-normal tabular-nums text-[#171512] sm:mt-1.5 sm:text-[26px]">
                 {loading ? '—' : currentChart.headline}
               </h3>
-              <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
-                <TrendingUp size={12} />
+              <p className="mt-1 text-[11px] font-medium text-[#6E665B]">
                 <span>{currentChart.note}</span>
               </p>
             </div>
@@ -364,9 +418,9 @@ function AdminDashboard() {
             <div className="flex h-[185px] sm:h-[215px]">
               <div className="flex flex-col justify-between pb-6 pr-2 text-right text-[9px] tabular-nums text-[#9C907E] sm:pr-3 sm:text-[9.5px]">
                 <span>{currentChart.maxLabel || '₦0'}</span>
-                <span>75%</span>
-                <span>50%</span>
-                <span>25%</span>
+                <span>{axisLabel(0.75)}</span>
+                <span>{axisLabel(0.5)}</span>
+                <span>{axisLabel(0.25)}</span>
                 <span>₦0</span>
               </div>
 
@@ -390,7 +444,7 @@ function AdminDashboard() {
 
                   return (
                     <button
-                      key={point.day}
+                      key={`${point.day}-${index}`}
                       type="button"
                       onMouseEnter={() => setHoveredBar(index)}
                       onMouseLeave={() => setHoveredBar(null)}
