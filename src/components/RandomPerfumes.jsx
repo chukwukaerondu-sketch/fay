@@ -1,4 +1,3 @@
-
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
@@ -45,9 +44,9 @@ export default function RandomPerfumes({
     try {
       const res = await fetch(`${API_BASE}/products`, {
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        // No Content-Type on a GET: it forces a CORS preflight request
+        // that some hosts and security plugins block.
+        headers: { Accept: 'application/json' },
       })
 
       const json = await res.json().catch(() => null)
