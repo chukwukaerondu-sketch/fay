@@ -178,7 +178,7 @@ export function AdminAuthProvider({ children }) {
     return verifiedAdmin
   }
 
-  const logout = useCallback(async () => {
+  const logout = async () => {
     const token = admin?.token
 
     try {
@@ -205,7 +205,7 @@ export function AdminAuthProvider({ children }) {
 
       setAdmin(null)
     }
-  }, [admin?.token])
+  }
 
   // Reusable authenticated request for admin pages.
   const authenticatedRequest = useCallback(
@@ -242,7 +242,6 @@ export function AdminAuthProvider({ children }) {
     <AdminAuthContext.Provider
       value={{
         admin,
-        token: admin?.token || '',
         loading,
         isAuthenticated: Boolean(admin),
         login,
