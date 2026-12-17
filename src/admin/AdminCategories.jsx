@@ -211,6 +211,19 @@ function AdminCategories() {
 
   const getProductCount = useCallback(
     (category) => {
+      // Fragrance categories are scent families, which products store in
+      // their own field rather than as WordPress categories.
+      if (category.type === 'Fragrance') {
+        const family = String(category.name || '').trim().toLowerCase()
+        return Array.isArray(products)
+          ? products.filter(
+              (product) =>
+                String(product?.scentFamily || '').trim().toLowerCase() ===
+                family
+            ).length
+          : 0
+      }
+
       if (typeof category.apiCount === 'number') {
         return category.apiCount
       }
@@ -481,6 +494,13 @@ function AdminCategories() {
       note: 'Shoppers',
       icon: Users,
     },
+    {
+      label: 'Fragrance Families',
+      value: fragranceCount,
+      filterKey: 'Fragrance',
+      note: 'Scent Notes',
+      icon: Sparkles,
+    },
   ]
 
   const filterTabs = ['All', 'Product Type', 'Audience', 'Fragrance']
@@ -531,7 +551,7 @@ function AdminCategories() {
       </div>
 
       {/* Interactive Statistics */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
         {statCards.map((stat, index) => {
           const Icon = stat.icon
           const isSelected = filter === stat.filterKey
