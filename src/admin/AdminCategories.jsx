@@ -253,9 +253,7 @@ function AdminCategories() {
 
   const audienceCount = useMemo(
     () =>
-      categories.filter(
-        (item) => item.type === 'Audience' || AUDIENCE_SLUGS.has(item.slug)
-      ).length,
+      categories.filter((item) => item.type === 'Audience').length,
     [categories]
   )
 
@@ -276,9 +274,6 @@ function AdminCategories() {
 
       if (!matchesSearch) return false
       if (filter === 'All') return true
-      if (filter === 'Audience') {
-        return category.type === 'Audience' || AUDIENCE_SLUGS.has(category.slug)
-      }
       return category.type === filter
     })
   }, [categories, search, filter])
