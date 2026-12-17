@@ -16,6 +16,10 @@ import {
 import { toast } from 'sonner'
 import { useAdminAuth } from '../context/AdminAuthContext'
 
+const API_URL = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
+
+const AUDIENCE_SLUGS = new Set(['for-her', 'for-him', 'unisex', 'kids', 'vip'])
+
 const toSlug = (value = '') =>
   String(value)
     .toLowerCase()
@@ -24,29 +28,45 @@ const toSlug = (value = '') =>
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
 
-const normalizeCategory = (item, index, fallbackType = 'Audience') => {
+const inferDisplayType = (rawType, slug, name) => {
+  const normalized = String(rawType || '').trim()
+  if (
+    normalized === 'Audience' ||
+    normalized === 'Fragrance' ||
+    normalized === 'Product Type'
+  ) {
+    return normalized
+  }
+  const s = toSlug(slug || name)
+  if (AUDIENCE_SLUGS.has(s)) {
+    return 'Audience'
+  }
+  return normalized || 'Product Type'
+}
+
+const normalizeCategory = (item, index, fallbackType = 'Product Type') => {
   const isString = typeof item === 'string'
   const name = isString ? item : item?.name || `Category ${index + 1}`
-  const type = (!isString && item?.type) || fallbackType
   const slug = toSlug(isString ? item : item?.slug || name)
+  const type = inferDisplayType(
+    !isString ? item?.type : fallbackType,
+    slug,
+    name
+  )
 
   return {
     id: (!isString && item?.id) || `${type}-${slug || index}`,
     name,
     slug,
     type,
-    description:
-      (!isString && item?.description) ||
-      (type === 'Audience'
-        ? `Scents curated for ${name.toLowerCase()}.`
-        : `${name} fragrance family collection.`),
+    description: !isString && typeof item?.description === 'string'
+      ? item.description
+      : '',
     active: isString ? true : Boolean(item?.active ?? true),
     apiCount:
       !isString && typeof item?.count === 'number' ? item.count : null,
   }
 }
-
-const API_URL = 'https://fayapi.easycoinsinvest.com/wp-json/fay-admin/v1'
 
 async function categoryApiRequest(endpoint, token, options = {}) {
   const headers = {
@@ -88,7 +108,7 @@ function extractProducts(result) {
 
 const emptyForm = {
   name: '',
-  type: 'Fragrance',
+  type: 'Product Type',
   description: '',
   active: true,
 }
@@ -151,7 +171,7 @@ function AdminCategories() {
         const rawCategories = extractCategoryList(categoryResult)
         setCategories(
           rawCategories.map((item, index) =>
-            normalizeCategory(item, index, item?.type || 'Audience')
+            normalizeCategory(item, index, item?.type || 'Product Type')
           )
         )
         setProducts(extractProducts(productResult))
@@ -191,8 +211,21 @@ function AdminCategories() {
 
   const getProductCount = useCallback(
     (category) => {
+      if (typeof category.apiCount === 'number') {
+        return category.apiCount
+      }
+
       if (Array.isArray(products) && products.length > 0) {
-        const matched = products.filter((product) => {
+        const targetSlug = toSlug(category.slug || category.name)
+        const targetName = String(category.name || '').toLowerCase()
+
+        return products.filter((product) => {
+          const productCats = Array.isArray(product?.categories)
+            ? product.categories.map((c) =>
+                toSlug(typeof c === 'string' ? c : c?.slug || c?.name || '')
+              )
+            : []
+
           const catSlug = toSlug(
             product?.category || product?.category_slug || ''
           )
@@ -200,24 +233,29 @@ function AdminCategories() {
             product?.scentFamily || product?.scent_family || ''
           ).toLowerCase()
 
-          if (category.type === 'Audience') {
-            return catSlug === toSlug(category.slug)
-          }
-          return scentVal === category.name.toLowerCase()
-        })
-
-        if (matched.length > 0) {
-          return matched.length
-        }
+          return (
+            catSlug === targetSlug ||
+            productCats.includes(targetSlug) ||
+            scentVal === targetName
+          )
+        }).length
       }
 
-      return typeof category.apiCount === 'number' ? category.apiCount : 0
+      return 0
     },
     [products]
   )
 
+  const productTypeCount = useMemo(
+    () => categories.filter((item) => item.type === 'Product Type').length,
+    [categories]
+  )
+
   const audienceCount = useMemo(
-    () => categories.filter((item) => item.type === 'Audience').length,
+    () =>
+      categories.filter(
+        (item) => item.type === 'Audience' || AUDIENCE_SLUGS.has(item.slug)
+      ).length,
     [categories]
   )
 
@@ -233,11 +271,15 @@ function AdminCategories() {
       const matchesSearch =
         !q ||
         category.name.toLowerCase().includes(q) ||
+        category.slug.toLowerCase().includes(q) ||
         category.description.toLowerCase().includes(q)
 
-      const matchesFilter = filter === 'All' || category.type === filter
-
-      return matchesSearch && matchesFilter
+      if (!matchesSearch) return false
+      if (filter === 'All') return true
+      if (filter === 'Audience') {
+        return category.type === 'Audience' || AUDIENCE_SLUGS.has(category.slug)
+      }
+      return category.type === filter
     })
   }, [categories, search, filter])
 
@@ -290,7 +332,13 @@ function AdminCategories() {
 
     setSavingCategory(true)
     try {
-      const payload = { ...form, name, slug }
+      const payload = {
+        name,
+        slug,
+        type: form.type,
+        description: form.description.trim(),
+        active: Boolean(form.active),
+      }
       const endpoint = editingCategory
         ? `/categories/${encodeURIComponent(editingCategory.id)}`
         : '/categories'
@@ -326,7 +374,7 @@ function AdminCategories() {
         const refreshed = await categoryApiRequest('/categories', authToken)
         setCategories(
           extractCategoryList(refreshed).map((item, index) =>
-            normalizeCategory(item, index, item?.type || 'Audience')
+            normalizeCategory(item, index, item?.type || 'Product Type')
           )
         )
         toast.success(`Created "${name}".`)
@@ -425,20 +473,22 @@ function AdminCategories() {
       icon: Tag,
     },
     {
+      label: 'Product Types',
+      value: productTypeCount,
+      filterKey: 'Product Type',
+      note: 'Catalogue',
+      icon: Package,
+    },
+    {
       label: 'Audience Groups',
       value: audienceCount,
       filterKey: 'Audience',
       note: 'Shoppers',
       icon: Users,
     },
-    {
-      label: 'Fragrance Families',
-      value: fragranceCount,
-      filterKey: 'Fragrance',
-      note: 'Scent Profiles',
-      icon: Sparkles,
-    },
   ]
+
+  const filterTabs = ['All', 'Product Type', 'Audience', 'Fragrance']
 
   return (
     <div className="space-y-6 overflow-x-clip bg-[#F8F6F1] p-3.5 pb-14 font-sans text-[#171512] antialiased sm:space-y-7 sm:p-6 lg:p-8">
@@ -457,7 +507,7 @@ function AdminCategories() {
           </h2>
 
           <p className="mt-1.5 text-[12px] text-[#6E665B] sm:text-[12.5px]">
-            Organise scents into audience collections and fragrance families.
+            Organise scents into product types, audience collections, and fragrance families.
           </p>
         </div>
 
@@ -536,7 +586,7 @@ function AdminCategories() {
             Organising Your Fragrances
           </h3>
           <p className="mt-1 text-[12px] leading-relaxed text-[#6E665B]">
-            Audience groups identify who a scent is curated for, while fragrance families group bottles by scent profile. Each fragrance can carry one audience and one fragrance family.
+            Product types group bottles by format and shopper segment in your storefront catalogue, while audience and fragrance family filters help narrow collections quickly.
           </p>
         </div>
       </div>
@@ -557,7 +607,7 @@ function AdminCategories() {
         {/* Toolbar: Tabs + Search */}
         <div className="flex flex-col gap-3.5 border-b border-[#EAE4DA] p-4 sm:gap-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {['All', 'Audience', 'Fragrance'].map((item) => {
+            {filterTabs.map((item) => {
               const active = filter === item
               return (
                 <button
@@ -631,7 +681,7 @@ function AdminCategories() {
                           {category.name}
                         </p>
                         <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#6E665B]">
-                          {category.description}
+                          {category.description || `Slug: ${category.slug}`}
                         </p>
                       </div>
                     </div>
@@ -736,7 +786,7 @@ function AdminCategories() {
                             {category.name}
                           </p>
                           <p className="mt-0.5 text-[11px] text-[#6E665B]">
-                            {category.description || 'No description'}
+                            {category.description || `Slug: ${category.slug}`}
                           </p>
                         </div>
                       </div>
@@ -886,6 +936,7 @@ function AdminCategories() {
                     onChange={(e) => setForm({ ...form, type: e.target.value })}
                     className="h-11 w-full rounded-sm border border-[#E2DACB] bg-[#F8F6F1] px-3.5 text-base text-[#171512] outline-none transition-colors focus:border-[#B18B50] focus:bg-[#FFFEFC] sm:text-[12.5px]"
                   >
+                    <option value="Product Type">Product Type</option>
                     <option value="Audience">Audience</option>
                     <option value="Fragrance">Fragrance</option>
                   </select>
