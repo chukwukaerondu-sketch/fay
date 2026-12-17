@@ -123,11 +123,11 @@ export default function TopSellers({ limit = 8 }) {
     const fetchTopSellers = async () => {
       setLoading(true)
       try {
+        // Omitting Content-Type on GET prevents a CORS OPTIONS preflight request
         const res = await fetch(
           `${API_BASE}/top-sellers?limit=${encodeURIComponent(limit)}`,
           {
             method: 'GET',
-            headers: { 'Content-Type': 'application/json' },
           }
         )
         const json = await res.json().catch(() => null)
