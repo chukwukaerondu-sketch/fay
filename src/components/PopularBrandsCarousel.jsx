@@ -325,9 +325,9 @@ export default function PopularBrandsCarousel() {
 
     const fetchCounts = async () => {
       try {
+        // Omitting Content-Type on GET prevents a CORS OPTIONS preflight request
         const res = await fetch(`${API_BASE}/products?limit=100`, {
           method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
         })
         const json = await res.json().catch(() => null)
         const list = Array.isArray(json?.data?.products)
